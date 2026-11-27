@@ -80,7 +80,7 @@ async function readXlsx(file){
 }
 function normalizeChoice(raw,allowed,field,rowNo,errors,warnings,multi){
  const text=String(raw??'').trim();if(!text)return multi?[]:'';
- let vals=multi?text.split(/[;,|/＋+、\\s-]+/).map(s=>s.trim()).filter(Boolean):[text];
+ let vals=multi?text.split(/[;,|]/).map(s=>s.trim()).filter(Boolean):[text];
  const result=[];for(const v of vals){if(!allowed.includes(v)){warnings.push('Ligne '+rowNo+' : valeur '+field+' inconnue (« '+v+' »).');result.push(v)}else result.push(v)}
  return multi?[...new Set(result)]:result[0];
 }

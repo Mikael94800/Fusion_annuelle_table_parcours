@@ -80,9 +80,19 @@ async function readXlsx(file){
 }
 function normalizeChoice(raw,allowed,field,rowNo,errors,warnings,multi){
  const text=String(raw??'').trim();if(!text)return multi?[]:'';
- let vals=multi?text.split(/[;,|]/).map(s=>s.trim()).filter(Boolean):[text];
+ let vals=multi?text.split(/[;,|/＋+、\\s-]+/).map(s=>s.trim()).filter(Boolean):[text];
  const result=[];for(const v of vals){if(!allowed.includes(v)){warnings.push('Ligne '+rowNo+' : valeur '+field+' inconnue (« '+v+' »).');result.push(v)}else result.push(v)}
  return multi?[...new Set(result)]:result[0];
+}
+function parseLevels(raw){
+ const text=String(raw??'').toUpperCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'');
+ if(!text.trim())return [];
+ const result=[];
+ NIVEAU.forEach(level=>{
+  const re=new RegExp('(^|[^A-Z0-9])'+level+'(?=$|[^A-Z0-9])','g');
+  if(re.test(text))result.push(level);
+ });
+ return result;
 }
 function num(raw,field,rowNo,errors){if(raw===''||raw===null||raw===undefined)return null;let s=String(raw).trim().replace(/\s/g,'').replace(/[€]/g,'').replace(',','.');const n=Number(s);if(!Number.isFinite(n)){errors.push('Ligne '+rowNo+' : '+field+' non numérique (« '+raw+' »).');return null}return n}
 function cleanText(v){return v===null||v===undefined?'':String(v).trim()}
@@ -154,7 +164,7 @@ async function runAnalysis(){
    return {rowNo,key,valid:true,record:{
     CodeParcours:code,AnneeScolaire:year,Cycle:normalizeChoice(raw.Cycle,CYCLE,'Cycle',rowNo,errs,warn,false),RangPriorite:cleanText(raw.RangPriorite),NomParcours:cleanText(raw.NomParcours),Partenaire:cleanText(raw.Partenaire),
     NbMax:num(raw.NbMax,'NbMax',rowNo,errs),NBAttribue:num(raw.NBAttribue,'NBAttribue',rowNo,errs),CoutUnitaire:num(raw.CoutUnitaire,'CoutUnitaire',rowNo,errs),CoutTotal:num(raw.CoutTotal,'CoutTotal',rowNo,errs),A_Attribuer:num(raw.A_Attribuer,'A_Attribuer',rowNo,errs),
-    TypeParcours:normalizeChoice(raw.TypeParcours,TYPE,'TypeParcours',rowNo,errs,warn,true),Niveau:normalizeChoice(raw.Niveau,NIVEAU,'Niveau',rowNo,errs,warn,true),NombreSeances:num(raw.NombreSeances,'NombreSeances',rowNo,errs)
+    TypeParcours:normalizeChoice(raw.TypeParcours,TYPE,'TypeParcours',rowNo,errs,warn,true),Niveau:parseLevels(raw.Niveau),NombreSeances:num(raw.NombreSeances,'NombreSeances',rowNo,errs)
    }}
   });
   mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo))&&!existingYears.has(x.record.AnneeScolaire));
@@ -170,8 +180,10 @@ function renderPreview(errs,warns,extra){
  (errs.length?'<div class="pill bad">Erreurs : '+errs.map(esc).join('<br>')+'</div>':'<div class="pill">Aucune erreur bloquante détectée</div>')+
  (warns.length?'<p class="pill warn">'+warns.map(esc).join('<br>')+'</p>':'')+(extra.length?'<p>Colonnes supplémentaires ignorées : '+extra.map(esc).join(', ')+'</p>':'');
  const display=EXPECTED;let html='<thead><tr>'+display.map(h=>'<th>'+esc(h)+'</th>').join('')+'<th>État</th></tr></thead><tbody>';
- mappedRows.slice(0,100).forEach(x=>{let state=existingYears.has(x.record.AnneeScolaire)?'ANNÉE DÉJÀ EXISTANTE — BLOQUÉ':x.valid?(existingKeys.has(x.key)?'Déjà présent':x.duplicateFile?'Doublon fichier':'Prêt'):'Erreur';const obj=x.record;html+='<tr>'+display.map(h=>'<td>'+esc(Array.isArray(obj[h])?obj[h].join(' · '):obj[h]??'')+'</td>').join('')+'<td>'+esc(state)+'</td></tr>'});
- html+='</tbody>';$('previewTable').innerHTML=html;if(rows.length>100)$('summary').innerHTML+='<p>Affichage limité aux 100 premières lignes pour l’aperçu.</p>';
+ mappedRows.slice(0,100).forEach((x,ri)=>{let state=existingYears.has(x.record.AnneeScolaire)?'ANNÉE DÉJÀ EXISTANTE — BLOQUÉ':x.valid?(existingKeys.has(x.key)?'Déjà présent':x.duplicateFile?'Doublon fichier':'Prêt'):'Erreur';const obj=x.record;html+='<tr>'+display.map(h=>{if(h==='TypeParcours'&&Array.isArray(obj[h])&&obj[h].some(v=>!TYPE.includes(v))){return '<td>'+obj[h].map((v,vi)=>TYPE.includes(v)?esc(v):'<select class="typeFix" data-row="'+ri+'" data-value="'+esc(v)+'"><option value="">— Choisir un remplacement —</option>'+TYPE.map(t=>'<option value="'+esc(t)+'">'+esc(t)+'</option>').join('')+'</select>').join(' · ')+'</td>'}return '<td>'+esc(Array.isArray(obj[h])?obj[h].join(' · '):obj[h]??'')+'</td>'}).join('')+'<td>'+esc(state)+'</td></tr>'});
+ html+='</tbody>';$('previewTable').innerHTML=html;
+ document.querySelectorAll('.typeFix').forEach(sel=>sel.addEventListener('change',()=>{const row=Number(sel.dataset.row),unknown=sel.dataset.value,choice=sel.value;if(!choice)return;const rec=mappedRows[row].record.TypeParcours;const pos=rec.indexOf(unknown);if(pos>=0)rec[pos]=choice;mappedRows[row].record.TypeParcours=[...new Set(rec.filter(Boolean))];renderPreview(errs,warns,extra);}));
+ if(rows.length>100)$('summary').innerHTML+='<p>Affichage limité aux 100 premières lignes pour l’aperçu.</p>';
 }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('cancel').addEventListener('click',()=>{$('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');mappingReady=false;headers=[];rows=[];$('file').value='';$('preview').disabled=true;setStatus('Import annulé. En attente d’un nouveau fichier.')});

@@ -87,20 +87,18 @@ function normalizeChoice(raw,allowed,field,rowNo,errors,warnings,multi){
 function parseLevels(raw){
  const text=String(raw??'').toUpperCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'');
  if(!text.trim())return [];
- const result=[];
- // Separateurs usuels : espaces, virgules, slash, plus, tirets, points, etc.
- // Les niveaux collés (ex. CE1CP) sont aussi découpés en codes reconnus.
- const chunks=text.split(/[^A-Z0-9]+/).filter(Boolean);
- chunks.forEach(chunk=>{
-  let pos=0,found=[];
-  while(pos<chunk.length){
-   const match=NIVEAU.slice().sort((a,b)=>b.length-a.length).find(level=>chunk.startsWith(level,pos));
-   if(!match){found=[];break}
-   found.push(match);pos+=match.length;
-  }
-  if(found.length)result.push(...found);
- });
- return [...new Set(result)];
+ // Recherche indépendante de chaque code, même s'il est collé à un autre :
+ // "CE1CP", "CP-CE2", "CP / CE1", "CP+CE1+CE2".
+ // Priorité aux codes longs pour éviter de les fragmenter.
+ const codes=NIVEAU.slice().sort((a,b)=>b.length-a.length);
+ const found=[];
+ let remaining=text;
+ while(remaining.length){
+  const code=codes.find(level=>remaining.startsWith(level));
+  if(code){found.push(code);remaining=remaining.slice(code.length);}
+  else remaining=remaining.slice(1);
+ }
+ return [...new Set(found)];
 }
 function num(raw,field,rowNo,errors){if(raw===''||raw===null||raw===undefined)return null;let s=String(raw).trim().replace(/\s/g,'').replace(/[€]/g,'').replace(',','.');const n=Number(s);if(!Number.isFinite(n)){errors.push('Ligne '+rowNo+' : '+field+' non numérique (« '+raw+' »).');return null}return n}
 function cleanText(v){return v===null||v===undefined?'':String(v).trim()}

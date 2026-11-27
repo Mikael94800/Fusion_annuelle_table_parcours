@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fusion annuelle – Table_parcours</title>
 <style>
-:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2937;background:#f4f7fb}*{box-sizing:border-box}body{margin:0;padding:18px}.wrap{max-width:1100px;margin:auto}.card{background:white;border:1px solid #dbe3ec;border-radius:14px;padding:20px;margin-bottom:16px;box-shadow:0 2px 8px #172b4d08}h1{font-size:23px;margin:0 0 8px;color:#183b64}p{line-height:1.5}.sub{color:#64748b;font-size:14px}.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}button{background:#1d5e9d;color:white;border:0;border-radius:8px;padding:10px 15px;font-weight:650;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#e8eef5;color:#26435e}.danger{color:#b42318}.status{padding:10px 12px;border-radius:8px;background:#edf5ff;margin-top:12px;white-space:pre-wrap}.hidden{display:none}.tablewrap{overflow:auto;max-height:430px;margin-top:12px}table{border-collapse:collapse;font-size:13px;width:100%;min-width:800px}th,td{border:1px solid #dce4ec;padding:7px 9px;text-align:left;vertical-align:top}th{background:#edf3f9;position:sticky;top:0;z-index:1}.pill{display:inline-block;border-radius:999px;padding:3px 8px;font-size:12px;background:#e8f4ec;color:#17633a}.pill.warn{background:#fff1d6;color:#805000}.pill.bad{background:#fde8e7;color:#9b1c1c}input[type=file]{max-width:100%}.dropzone{border:2px dashed #9bb5ce;border-radius:12px;padding:18px;text-align:center;background:#f8fbff;margin-top:12px}.dropzone strong,.dropzone span{display:block}.dropzone span{font-size:13px;color:#64748b;margin-top:5px}.dropzone.dragover{background:#e8f3ff;border-color:#1d5e9d}ul{margin:8px 0;padding-left:22px}.foot{font-size:12px;color:#64748b}
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2937;background:#f4f7fb}*{box-sizing:border-box}body{margin:0;padding:18px}.wrap{max-width:1100px;margin:auto}.card{background:white;border:1px solid #dbe3ec;border-radius:14px;padding:20px;margin-bottom:16px;box-shadow:0 2px 8px #172b4d08}h1{font-size:23px;margin:0 0 8px;color:#183b64}p{line-height:1.5}.sub{color:#64748b;font-size:14px}.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}button{background:#1d5e9d;color:white;border:0;border-radius:8px;padding:10px 15px;font-weight:650;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#e8eef5;color:#26435e}.danger{color:#b42318}.status{padding:10px 12px;border-radius:8px;background:#edf5ff;margin-top:12px;white-space:pre-wrap}.hidden{display:none}.tablewrap{overflow:auto;max-height:430px;margin-top:12px}table{border-collapse:collapse;font-size:13px;width:100%;min-width:800px}th,td{border:1px solid #dce4ec;padding:7px 9px;text-align:left;vertical-align:top}th{background:#edf3f9;position:sticky;top:0;z-index:1}.pill{display:inline-block;border-radius:999px;padding:3px 8px;font-size:12px;background:#e8f4ec;color:#17633a}.pill.warn{background:#fff1d6;color:#805000}.pill.bad{background:#fde8e7;color:#9b1c1c}input[type=file]{max-width:100%}.mappingTable{width:100%;min-width:0;margin-top:12px}.mappingTable select{width:100%;max-width:480px;padding:8px;border:1px solid #ccd7e2;border-radius:6px;background:white}.dropzone{border:2px dashed #9bb5ce;border-radius:12px;padding:18px;text-align:center;background:#f8fbff;margin-top:12px}.dropzone strong,.dropzone span{display:block}.dropzone span{font-size:13px;color:#64748b;margin-top:5px}.dropzone.dragover{background:#e8f3ff;border-color:#1d5e9d}ul{margin:8px 0;padding-left:22px}.foot{font-size:12px;color:#64748b}
 </style>
 </head>
 <body><main class="wrap">
@@ -13,7 +13,7 @@
 <p>Import d'un fichier Excel (.xlsx) vers Grist. Le widget vérifie les intitulés, convertit les nombres et les choix, repère les doublons (CodeParcours + AnneeScolaire) et prévisualise les données avant insertion.</p>
 <p class="sub">Les lignes déjà présentes ne seront pas supprimées ni remplacées. Les doublons sont ignorés lors de l'import.</p>
 <div id="dropZone" class="dropzone" tabindex="0" role="button" aria-label="Déposer ou sélectionner un fichier Excel"><strong>Dépose ton fichier Excel ici</strong><span>ou utilise le bouton pour le sélectionner</span><div class="row"><input id="file" type="file" accept=".xlsx"><button id="preview" disabled>Analyser le fichier</button></div></div>
-<div id="status" class="status">En attente du fichier Excel.</div>
+<div id="status" class="status">En attente du fichier Excel.</div><section id="mappingPanel" class="card hidden"></section>
 </section>
 <section id="previewCard" class="card hidden">
 <h2>Aperçu avant import</h2><div id="summary"></div><div class="tablewrap"><table id="previewTable"></table></div>
@@ -85,32 +85,81 @@ function normalizeChoice(raw,allowed,field,rowNo,errors,warnings,multi){
 function num(raw,field,rowNo,errors){if(raw===''||raw===null||raw===undefined)return null;let s=String(raw).trim().replace(/\s/g,'').replace(/[€]/g,'').replace(',','.');const n=Number(s);if(!Number.isFinite(n)){errors.push('Ligne '+rowNo+' : '+field+' non numérique (« '+raw+' »).');return null}return n}
 function cleanText(v){return v===null||v===undefined?'':String(v).trim()}
 function keyOf(code,year){return cleanText(code)+'::'+cleanText(year)}
+
+let sourceMap={},mappingReady=false;
+const aliasMap={
+ CodeParcours:['code parcours','code','numero parcours','n parcours','id parcours','code eac'],
+ AnneeScolaire:['annee scolaire','annee','saison','annee scolaire parcours'],
+ Cycle:['cycle','type cycle'],
+ RangPriorite:['rang priorite','priorite','rang','ordre'],
+ NomParcours:['nom parcours','parcours','intitule parcours','intitule','nom'],
+ Partenaire:['partenaire','nom partenaire','structure partenaire','intervenant','organisme'],
+ NbMax:['nb max','nombre maximum','max parcours','maximum','capacite'],
+ NBAttribue:['nb attribue','nombre attribue','attribue','classes attribuees','classes affectees'],
+ CoutUnitaire:['cout unitaire','prix unitaire','tarif unitaire','cout'],
+ CoutTotal:['cout total','montant total','budget total','total'],
+ A_Attribuer:['a attribuer','reste a attribuer','non attribue','reste'],
+ TypeParcours:['type parcours','type','champ culturel','domaine','discipline'],
+ Niveau:['niveau','niveaux','classe','classes'],
+ NombreSeances:['nombre seances','nb seances','seances','nombre de seances']
+};
+function normHeader(s){return String(s??'').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim()}
+function autoMatch(target,sourceHeaders){
+ const want=[target,...(aliasMap[target]||[])].map(normHeader);
+ let best=-1,score=0;
+ sourceHeaders.forEach((h,i)=>{const n=normHeader(h);if(!n)return;let s=want.includes(n)?100:want.some(w=>w&&n.includes(w))?65:0;if(s>score){score=s;best=i}});
+ return score>=65?best:-1;
+}
+function showMapping(){
+ const panel=$('mappingPanel');const rowsHtml=EXPECTED.map(target=>{
+ const idx=autoMatch(target,headers),current=idx>=0?String(idx):'';
+ const required=['CodeParcours','AnneeScolaire'].includes(target);
+ return '<tr><td>'+esc(target)+(required?' <span class="pill warn">obligatoire</span>':'')+'</td><td><select class="mappingSelect" data-target="'+esc(target)+'"><option value="">— Laisser vide —</option>'+headers.map((h,i)=>'<option value="'+i+'" '+(String(i)===current?'selected':'')+'>'+esc(h||'(colonne sans nom)')+'</option>').join('')+'</select></td></tr>'
+ }).join('');
+ panel.innerHTML='<h3>Correspondance des colonnes</h3><p>Le widget a tenté de rapprocher automatiquement les intitulés. Vérifie ou corrige les associations. Les colonnes laissées vides seront importées sans valeur.</p><table class="mappingTable"><thead><tr><th>Colonne Grist à remplir</th><th>Colonne du fichier Excel</th></tr></thead><tbody>'+rowsHtml+'</tbody></table><div class="row"><button id="confirmMapping">Valider les correspondances et analyser</button></div>';
+ panel.classList.remove('hidden');
+ $('confirmMapping').addEventListener('click',runAnalysis);
+}
 $('preview').addEventListener('click',async()=>{
- try{setStatus('Lecture et analyse du classeur…');const result=await readXlsx($('file').files[0]);headers=result.headers;rows=result.rows;
- const missing=EXPECTED.filter(h=>!headers.includes(h)),extra=headers.filter(h=>h&&!EXPECTED.includes(h));
- if(missing.length){setStatus('Import bloqué : colonnes manquantes : '+missing.join(', ')+'. Les intitulés doivent correspondre exactement.','bad');return}
- if(extra.length)setStatus('Colonnes supplémentaires ignorées : '+extra.join(', ')+'\nAnalyse en cours…');
- tableRecords=await grist.docApi.fetchTable(TABLE);existingKeys=new Set((tableRecords.CodeParcours||[]).map((code,i)=>keyOf(code,tableRecords.AnneeScolaire?.[i])));
- const errs=[],warn=[],duplicateExcel=new Set();mappedRows=rows.map((r,i)=>{
-  const raw={};headers.forEach((h,j)=>raw[h]=r[j]);const rowNo=i+2,code=num(raw.CodeParcours,'CodeParcours',rowNo,errs),year=cleanText(raw.AnneeScolaire),key=keyOf(code,year);
-  if(!year)errs.push('Ligne '+rowNo+' : AnneeScolaire vide.');
-  if(code===null)errs.push('Ligne '+rowNo+' : CodeParcours obligatoire.');
-  if(existingKeys.has(key))warn.push('Ligne '+rowNo+' : doublon déjà dans Grist (Code + année), sera ignoré.');
-  if(duplicateExcel.has(key))warn.push('Ligne '+rowNo+' : doublon dans le fichier (Code + année), sera ignoré.');
-  duplicateExcel.add(key);
-  return {rowNo,key,valid:!errs.some(e=>e.startsWith('Ligne '+rowNo)),record:{
-   CodeParcours:code,AnneeScolaire:year,Cycle:normalizeChoice(raw.Cycle,CYCLE,'Cycle',rowNo,errs,warn,false),RangPriorite:cleanText(raw.RangPriorite),NomParcours:cleanText(raw.NomParcours),Partenaire:cleanText(raw.Partenaire),
-   NbMax:num(raw.NbMax,'NbMax',rowNo,errs),NBAttribue:num(raw.NBAttribue,'NBAttribue',rowNo,errs),CoutUnitaire:num(raw.CoutUnitaire,'CoutUnitaire',rowNo,errs),CoutTotal:num(raw.CoutTotal,'CoutTotal',rowNo,errs),A_Attribuer:num(raw.A_Attribuer,'A_Attribuer',rowNo,errs),
-   TypeParcours:normalizeChoice(raw.TypeParcours,TYPE,'TypeParcours',rowNo,errs,warn,true),Niveau:normalizeChoice(raw.Niveau,NIVEAU,'Niveau',rowNo,errs,warn,true),NombreSeances:num(raw.NombreSeances,'NombreSeances',rowNo,errs)
-  }}
- });
- // recalc validity based on any errors by row; duplicate precedence is skipped, not fatal
- mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo)));
- mappedRows.forEach((x,i)=>x.duplicateFile=mappedRows.slice(0,i).some(y=>y.key===x.key));
- renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);
- setStatus('Analyse terminée : '+rows.length+' lignes lues, '+mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)).length+' lignes candidates. '+errs.length+' erreur(s), '+warn.length+' avertissement(s).');
+ try{
+  if(mappingReady){showMapping();return}
+  setStatus('Lecture du classeur Excel…');
+  const result=await readXlsx($('file').files[0]);headers=result.headers;rows=result.rows;
+  if(!headers.length||headers.every(h=>!h.trim()))throw Error('Impossible de trouver les intitulés des colonnes dans la première ligne.');
+  mappingReady=true;
+  showMapping();
+  setStatus('Fichier lu : '+rows.length+' lignes. Vérifie les correspondances proposées.');
  }catch(e){setStatus('Erreur de lecture : '+(e.message||e),'bad')}
 });
+async function runAnalysis(){
+ try{
+  sourceMap={};document.querySelectorAll('.mappingSelect').forEach(sel=>sourceMap[sel.dataset.target]=sel.value===''?null:Number(sel.value));
+  if(sourceMap.CodeParcours===null||sourceMap.AnneeScolaire===null){setStatus('Analyse impossible : les colonnes CodeParcours et AnneeScolaire doivent être associées à des colonnes du fichier.','bad');return}
+  $('mappingPanel').classList.add('hidden');
+  tableRecords=await grist.docApi.fetchTable(TABLE);
+  existingKeys=new Set((tableRecords.CodeParcours||[]).map((code,i)=>keyOf(code,tableRecords.AnneeScolaire?.[i])));
+  const errs=[],warn=[],duplicateExcel=new Set();
+  mappedRows=rows.map((r,i)=>{
+   const raw={};EXPECTED.forEach(target=>{const idx=sourceMap[target];raw[target]=idx===null||idx===undefined?'':r[idx]});
+   const rowNo=i+2,code=num(raw.CodeParcours,'CodeParcours',rowNo,errs),year=cleanText(raw.AnneeScolaire),key=keyOf(code,year);
+   if(!year)errs.push('Ligne '+rowNo+' : AnneeScolaire vide.');
+   if(code===null)errs.push('Ligne '+rowNo+' : CodeParcours obligatoire.');
+   if(existingKeys.has(key))warn.push('Ligne '+rowNo+' : doublon déjà dans Grist (Code + année), sera ignoré.');
+   if(duplicateExcel.has(key))warn.push('Ligne '+rowNo+' : doublon dans le fichier (Code + année), sera ignoré.');
+   duplicateExcel.add(key);
+   return {rowNo,key,valid:true,record:{
+    CodeParcours:code,AnneeScolaire:year,Cycle:normalizeChoice(raw.Cycle,CYCLE,'Cycle',rowNo,errs,warn,false),RangPriorite:cleanText(raw.RangPriorite),NomParcours:cleanText(raw.NomParcours),Partenaire:cleanText(raw.Partenaire),
+    NbMax:num(raw.NbMax,'NbMax',rowNo,errs),NBAttribue:num(raw.NBAttribue,'NBAttribue',rowNo,errs),CoutUnitaire:num(raw.CoutUnitaire,'CoutUnitaire',rowNo,errs),CoutTotal:num(raw.CoutTotal,'CoutTotal',rowNo,errs),A_Attribuer:num(raw.A_Attribuer,'A_Attribuer',rowNo,errs),
+    TypeParcours:normalizeChoice(raw.TypeParcours,TYPE,'TypeParcours',rowNo,errs,warn,true),Niveau:normalizeChoice(raw.Niveau,NIVEAU,'Niveau',rowNo,errs,warn,true),NombreSeances:num(raw.NombreSeances,'NombreSeances',rowNo,errs)
+   }}
+  });
+  mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo)));
+  mappedRows.forEach((x,i)=>x.duplicateFile=mappedRows.slice(0,i).some(y=>y.key===x.key));
+  const extra=headers.filter((h,i)=>!EXPECTED.some(t=>sourceMap[t]===String(i)));
+  renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);
+  setStatus('Analyse terminée : '+rows.length+' lignes lues, '+mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile).length+' lignes candidates. '+errs.length+' erreur(s), '+warn.length+' avertissement(s).');
+ }catch(e){setStatus('Erreur pendant l’analyse : '+(e.message||e),'bad')}
+}
 function renderPreview(errs,warns,extra){
  const candidates=mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);
  $('summary').innerHTML='<p><b>'+rows.length+'</b> lignes lues · <b>'+candidates.length+'</b> candidates à l’import · <b>'+errs.length+'</b> erreurs · <b>'+warns.length+'</b> avertissements</p>'+

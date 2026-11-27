@@ -85,7 +85,7 @@ function normalizeChoice(raw,allowed,field,rowNo,errors,warnings,multi){
  return multi?[...new Set(result)]:result[0];
 }
 function parseLevels(raw){
- const text=String(raw??'').toUpperCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'');
+ const text=String(raw??'').toUpperCase();
  if(!text.trim())return [];
  // Recherche indépendante de chaque code, même s'il est collé à un autre :
  // "CE1CP", "CP-CE2", "CP / CE1", "CP+CE1+CE2".

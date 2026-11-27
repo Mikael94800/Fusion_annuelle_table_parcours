@@ -35,6 +35,7 @@ function updateFileState(){
  const f=$('file').files?.[0];
  $('preview').disabled=!f||!f.name.toLowerCase().endsWith('.xlsx');
  $('previewCard').classList.add('hidden');
+ $('mappingPanel').classList.add('hidden');mappingReady=false;headers=[];rows=[];
  $('importBtn').disabled=true;
  setStatus(f?('Fichier sélectionné : '+f.name+'\n'+($('preview').disabled?'Format non reconnu : choisis un fichier .xlsx.':'Clique sur « Analyser le fichier ».')):'En attente du fichier Excel.');
 }
@@ -103,11 +104,11 @@ const aliasMap={
  Niveau:['niveau','niveaux','classe','classes'],
  NombreSeances:['nombre seances','nb seances','seances','nombre de seances']
 };
-function normHeader(s){return String(s??'').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim()}
+function normHeader(s){return String(s??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim()}
 function autoMatch(target,sourceHeaders){
- const want=[target,...(aliasMap[target]||[])].map(normHeader);
+ const want=[target,...(aliasMap[target]||[])].map(normHeader),compactWant=want.map(w=>w.replace(/\s/g,''));
  let best=-1,score=0;
- sourceHeaders.forEach((h,i)=>{const n=normHeader(h);if(!n)return;let s=want.includes(n)?100:want.some(w=>w&&n.includes(w))?65:0;if(s>score){score=s;best=i}});
+ sourceHeaders.forEach((h,i)=>{const n=normHeader(h),compact=n.replace(/\s/g,'');if(!n)return;let s=want.includes(n)||compactWant.includes(compact)?100:want.some(w=>w&&n.includes(w))?65:0;if(s>score){score=s;best=i}});
  return score>=65?best:-1;
 }
 function showMapping(){

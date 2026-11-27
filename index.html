@@ -156,7 +156,7 @@ async function runAnalysis(){
   });
   mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo)));
   mappedRows.forEach((x,i)=>x.duplicateFile=mappedRows.slice(0,i).some(y=>y.key===x.key));
-  const extra=headers.filter((h,i)=>!EXPECTED.some(t=>sourceMap[t]===String(i)));
+  const extra=headers.filter((h,i)=>!EXPECTED.some(t=>sourceMap[t]===i));
   renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);
   setStatus('Analyse terminée : '+rows.length+' lignes lues, '+mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile).length+' lignes candidates. '+errs.length+' erreur(s), '+warn.length+' avertissement(s).');
  }catch(e){setStatus('Erreur pendant l’analyse : '+(e.message||e),'bad')}
@@ -171,7 +171,7 @@ function renderPreview(errs,warns,extra){
  html+='</tbody>';$('previewTable').innerHTML=html;if(rows.length>100)$('summary').innerHTML+='<p>Affichage limité aux 100 premières lignes pour l’aperçu.</p>';
 }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-$('cancel').addEventListener('click',()=>{$('previewCard').classList.add('hidden');$('file').value='';$('preview').disabled=true;setStatus('Import annulé. En attente d’un nouveau fichier.')});
+$('cancel').addEventListener('click',()=>{$('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');mappingReady=false;headers=[];rows=[];$('file').value='';$('preview').disabled=true;setStatus('Import annulé. En attente d’un nouveau fichier.')});
 $('importBtn').addEventListener('click',async()=>{
  const toAdd=mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);if(!toAdd.length){setStatus('Aucune ligne à importer.');return}
  $('importBtn').disabled=true;setStatus('Import en cours : '+toAdd.length+' lignes…');

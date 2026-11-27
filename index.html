@@ -28,7 +28,7 @@ const CYCLE=['EE','EM'];
 const NIVEAU=['TPS','PS','MS','GS','CP','CE1','CE2','CM1','CM2','ULIS','UEEA','UPE2A'];
 const TYPE=['Histoire/Patrimoine','Arts visuels','Sciences & Nature','Sciences humaines','Cinéma','Philosophie','Sciences & Techniques','Art & Sport','Audiovisuel','Musique','Archéologie','Gastronomie','Histoire de l\'art','Théâtre','Danse','Spectacle vivant','Métiers d\'art','Livre, contes, écriture'];
 const $=id=>document.getElementById(id);
-let workbookRows=[],mappedRows=[],existingKeys=new Set(),tableRecords=null,headers=[],rows=[];
+let workbookRows=[],mappedRows=[],existingKeys=new Set(),existingYears=new Set(),tableRecords=null,headers=[],rows=[];
 function setStatus(msg,kind='info'){const s=$('status');s.textContent=msg;s.className='status'+(kind==='bad'?' danger':'')}
 $('file').addEventListener('change',updateFileState);
 function updateFileState(){
@@ -139,13 +139,14 @@ async function runAnalysis(){
   $('mappingPanel').classList.add('hidden');
   tableRecords=await grist.docApi.fetchTable(TABLE);
   existingKeys=new Set((tableRecords.CodeParcours||[]).map((code,i)=>keyOf(code,tableRecords.AnneeScolaire?.[i])));
+  existingYears=new Set((tableRecords.AnneeScolaire||[]).map(y=>cleanText(y)).filter(Boolean));
   const errs=[],warn=[],duplicateExcel=new Set();
   mappedRows=rows.map((r,i)=>{
    const raw={};EXPECTED.forEach(target=>{const idx=sourceMap[target];raw[target]=idx===null||idx===undefined?'':r[idx]});
    const rowNo=i+2,code=num(raw.CodeParcours,'CodeParcours',rowNo,errs),year=cleanText(raw.AnneeScolaire),key=keyOf(code,year);
    if(!year)errs.push('Ligne '+rowNo+' : AnneeScolaire vide.');
    if(code===null)errs.push('Ligne '+rowNo+' : CodeParcours obligatoire.');
-   if(existingKeys.has(key))warn.push('Ligne '+rowNo+' : doublon déjà dans Grist (Code + année), sera ignoré.');
+   if(existingKeys.has(key))warn.push('Ligne '+rowNo+' : doublon déjà dans Grist (Code + année), sera ignoré.');\n   if(existingYears.has(year))warn.push('Ligne '+rowNo+' : année scolaire '+year+' déjà présente dans Table_parcours, import bloqué pour toute cette année.');
    if(duplicateExcel.has(key))warn.push('Ligne '+rowNo+' : doublon dans le fichier (Code + année), sera ignoré.');
    duplicateExcel.add(key);
    return {rowNo,key,valid:true,record:{
@@ -154,28 +155,28 @@ async function runAnalysis(){
     TypeParcours:normalizeChoice(raw.TypeParcours,TYPE,'TypeParcours',rowNo,errs,warn,true),Niveau:normalizeChoice(raw.Niveau,NIVEAU,'Niveau',rowNo,errs,warn,true),NombreSeances:num(raw.NombreSeances,'NombreSeances',rowNo,errs)
    }}
   });
-  mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo)));
+  mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo))&&!existingYears.has(x.record.AnneeScolaire));
   mappedRows.forEach((x,i)=>x.duplicateFile=mappedRows.slice(0,i).some(y=>y.key===x.key));
   const extra=headers.filter((h,i)=>!EXPECTED.some(t=>sourceMap[t]===i));
-  renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);
+  renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!existingYears.has(x.record.AnneeScolaire)&&!x.duplicateFile);
   setStatus('Analyse terminée : '+rows.length+' lignes lues, '+mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile).length+' lignes candidates. '+errs.length+' erreur(s), '+warn.length+' avertissement(s).');
  }catch(e){setStatus('Erreur pendant l’analyse : '+(e.message||e),'bad')}
 }
 function renderPreview(errs,warns,extra){
- const candidates=mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);
+ const candidates=mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!existingYears.has(x.record.AnneeScolaire)&&!x.duplicateFile);
  $('summary').innerHTML='<p><b>'+rows.length+'</b> lignes lues · <b>'+candidates.length+'</b> candidates à l’import · <b>'+errs.length+'</b> erreurs · <b>'+warns.length+'</b> avertissements</p>'+
  (errs.length?'<div class="pill bad">Erreurs : '+errs.map(esc).join('<br>')+'</div>':'<div class="pill">Aucune erreur bloquante détectée</div>')+
  (warns.length?'<p class="pill warn">'+warns.map(esc).join('<br>')+'</p>':'')+(extra.length?'<p>Colonnes supplémentaires ignorées : '+extra.map(esc).join(', ')+'</p>':'');
  const display=EXPECTED;let html='<thead><tr>'+display.map(h=>'<th>'+esc(h)+'</th>').join('')+'<th>État</th></tr></thead><tbody>';
- mappedRows.slice(0,100).forEach(x=>{let state=x.valid?(existingKeys.has(x.key)?'Déjà présent':x.duplicateFile?'Doublon fichier':'Prêt'):'Erreur';const obj=x.record;html+='<tr>'+display.map(h=>'<td>'+esc(Array.isArray(obj[h])?obj[h].join(' · '):obj[h]??'')+'</td>').join('')+'<td>'+esc(state)+'</td></tr>'});
+ mappedRows.slice(0,100).forEach(x=>{let state=existingYears.has(x.record.AnneeScolaire)?'ANNÉE DÉJÀ EXISTANTE — BLOQUÉ':x.valid?(existingKeys.has(x.key)?'Déjà présent':x.duplicateFile?'Doublon fichier':'Prêt'):'Erreur';const obj=x.record;html+='<tr>'+display.map(h=>'<td>'+esc(Array.isArray(obj[h])?obj[h].join(' · '):obj[h]??'')+'</td>').join('')+'<td>'+esc(state)+'</td></tr>'});
  html+='</tbody>';$('previewTable').innerHTML=html;if(rows.length>100)$('summary').innerHTML+='<p>Affichage limité aux 100 premières lignes pour l’aperçu.</p>';
 }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('cancel').addEventListener('click',()=>{$('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');mappingReady=false;headers=[];rows=[];$('file').value='';$('preview').disabled=true;setStatus('Import annulé. En attente d’un nouveau fichier.')});
 $('importBtn').addEventListener('click',async()=>{
- const toAdd=mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);if(!toAdd.length){setStatus('Aucune ligne à importer.');return}
+ const toAdd=mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!existingYears.has(x.record.AnneeScolaire)&&!x.duplicateFile);if(!toAdd.length){setStatus('Aucune ligne à importer.');return}
  $('importBtn').disabled=true;setStatus('Import en cours : '+toAdd.length+' lignes…');
- try{const actions=toAdd.map(x=>['AddRecord',TABLE,null,x.record]);await grist.docApi.applyUserActions(actions);setStatus('Import réussi : '+toAdd.length+' ligne(s) ajoutée(s) à Table_parcours. Les doublons et lignes en erreur ont été écartés.','info');$('previewCard').classList.add('hidden');$('file').value='';$('preview').disabled=true}
+ try{const actions=toAdd.map(x=>['AddRecord',TABLE,null,x.record]);await grist.docApi.applyUserActions(actions);setStatus('Import réussi : '+toAdd.length+' ligne(s) ajoutée(s) à Table_parcours. Les années déjà présentes, doublons et lignes en erreur ont été écartés.','info');$('previewCard').classList.add('hidden');$('file').value='';$('preview').disabled=true}
  catch(e){setStatus('Erreur pendant l’import Grist : '+(e.message||e),'bad');$('importBtn').disabled=false}
 });
 grist.ready({requiredAccess:'full'}); 

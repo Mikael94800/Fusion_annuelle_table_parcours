@@ -89,7 +89,8 @@ $('preview').addEventListener('click',async()=>{
   }}
  });
  // recalc validity based on any errors by row; duplicate precedence is skipped, not fatal
- mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo)));\n mappedRows.forEach((x,i)=>x.duplicateFile=mappedRows.slice(0,i).some(y=>y.key===x.key));
+ mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo)));
+ mappedRows.forEach((x,i)=>x.duplicateFile=mappedRows.slice(0,i).some(y=>y.key===x.key));
  renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);
  setStatus('Analyse terminée : '+rows.length+' lignes lues, '+mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)).length+' lignes candidates. '+errs.length+' erreur(s), '+warn.length+' avertissement(s).');
  }catch(e){setStatus('Erreur de lecture : '+(e.message||e),'bad')}

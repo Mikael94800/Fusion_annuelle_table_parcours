@@ -89,18 +89,18 @@ $('preview').addEventListener('click',async()=>{
   }}
  });
  // recalc validity based on any errors by row; duplicate precedence is skipped, not fatal
- mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo)));
- renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!duplicateExcel.has(x.key));
+ mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo)));\n mappedRows.forEach((x,i)=>x.duplicateFile=mappedRows.slice(0,i).some(y=>y.key===x.key));
+ renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);
  setStatus('Analyse terminée : '+rows.length+' lignes lues, '+mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)).length+' lignes candidates. '+errs.length+' erreur(s), '+warn.length+' avertissement(s).');
  }catch(e){setStatus('Erreur de lecture : '+(e.message||e),'bad')}
 });
 function renderPreview(errs,warns,extra){
- const candidates=mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key));const duplicateKeys=new Set();mappedRows.forEach(x=>{if(duplicateKeys.has(x.key))x.duplicateFile=true;else duplicateKeys.add(x.key)});
+ const candidates=mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile);
  $('summary').innerHTML='<p><b>'+rows.length+'</b> lignes lues · <b>'+candidates.length+'</b> candidates à l’import · <b>'+errs.length+'</b> erreurs · <b>'+warns.length+'</b> avertissements</p>'+
  (errs.length?'<div class="pill bad">Erreurs : '+errs.map(esc).join('<br>')+'</div>':'<div class="pill">Aucune erreur bloquante détectée</div>')+
  (warns.length?'<p class="pill warn">'+warns.map(esc).join('<br>')+'</p>':'')+(extra.length?'<p>Colonnes supplémentaires ignorées : '+extra.map(esc).join(', ')+'</p>':'');
- const display=EXPECTED;let html='<thead><tr>'+display.map(h=>'<th>'+esc(h)+'</th><th>État</th>').join('')+'</tr></thead><tbody>';
- mappedRows.slice(0,100).forEach(x=>{let state=x.valid?(existingKeys.has(x.key)?'Déjà présent':x.duplicateFile?'Doublon fichier':'Prêt'):'Erreur';const obj=x.record;html+='<tr>'+display.map(h=>'<td>'+esc(Array.isArray(obj[h])?obj[h].join(' · '):obj[h]??'')+'</td><td>'+esc(state)+'</td>').join('')+'</tr>'});
+ const display=EXPECTED;let html='<thead><tr>'+display.map(h=>'<th>'+esc(h)+'</th>').join('')+'<th>État</th></tr></thead><tbody>';
+ mappedRows.slice(0,100).forEach(x=>{let state=x.valid?(existingKeys.has(x.key)?'Déjà présent':x.duplicateFile?'Doublon fichier':'Prêt'):'Erreur';const obj=x.record;html+='<tr>'+display.map(h=>'<td>'+esc(Array.isArray(obj[h])?obj[h].join(' · '):obj[h]??'')+'</td>').join('')+'<td>'+esc(state)+'</td></tr>'});
  html+='</tbody>';$('previewTable').innerHTML=html;if(rows.length>100)$('summary').innerHTML+='<p>Affichage limité aux 100 premières lignes pour l’aperçu.</p>';
 }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}

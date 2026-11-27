@@ -146,7 +146,8 @@ async function runAnalysis(){
    const rowNo=i+2,code=num(raw.CodeParcours,'CodeParcours',rowNo,errs),year=cleanText(raw.AnneeScolaire),key=keyOf(code,year);
    if(!year)errs.push('Ligne '+rowNo+' : AnneeScolaire vide.');
    if(code===null)errs.push('Ligne '+rowNo+' : CodeParcours obligatoire.');
-   if(existingKeys.has(key))warn.push('Ligne '+rowNo+' : doublon déjà dans Grist (Code + année), sera ignoré.');\n   if(existingYears.has(year))warn.push('Ligne '+rowNo+' : année scolaire '+year+' déjà présente dans Table_parcours, import bloqué pour toute cette année.');
+   if(existingKeys.has(key))warn.push('Ligne '+rowNo+' : doublon déjà dans Grist (Code + année), sera ignoré.');
+   if(existingYears.has(year))warn.push('Ligne '+rowNo+' : année scolaire '+year+' déjà présente dans Table_parcours, import bloqué pour toute cette année.');
    if(duplicateExcel.has(key))warn.push('Ligne '+rowNo+' : doublon dans le fichier (Code + année), sera ignoré.');
    duplicateExcel.add(key);
    return {rowNo,key,valid:true,record:{
@@ -159,7 +160,7 @@ async function runAnalysis(){
   mappedRows.forEach((x,i)=>x.duplicateFile=mappedRows.slice(0,i).some(y=>y.key===x.key));
   const extra=headers.filter((h,i)=>!EXPECTED.some(t=>sourceMap[t]===i));
   renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!existingYears.has(x.record.AnneeScolaire)&&!x.duplicateFile);
-  setStatus('Analyse terminée : '+rows.length+' lignes lues, '+mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!x.duplicateFile).length+' lignes candidates. '+errs.length+' erreur(s), '+warn.length+' avertissement(s).');
+  setStatus('Analyse terminée : '+rows.length+' lignes lues, '+mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!existingYears.has(x.record.AnneeScolaire)&&!x.duplicateFile).length+' lignes candidates. '+errs.length+' erreur(s), '+warn.length+' avertissement(s).');
  }catch(e){setStatus('Erreur pendant l’analyse : '+(e.message||e),'bad')}
 }
 function renderPreview(errs,warns,extra){

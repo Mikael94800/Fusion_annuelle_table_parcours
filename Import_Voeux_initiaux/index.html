@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Import des vœux initiaux – PEAC</title>
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2937;background:#f4f7fb}
+*{box-sizing:border-box}body{margin:0;padding:18px}.wrap{max-width:1200px;margin:auto}
+.card{background:#fff;border:1px solid #dbe3ec;border-radius:14px;padding:20px;margin-bottom:16px;box-shadow:0 2px 8px #172b4d08}
+h1{font-size:23px;margin:0 0 8px;color:#183b64}h2{font-size:19px;color:#183b64}
+p{line-height:1.5}.sub,.foot{color:#64748b;font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}
+button{background:#1d5e9d;color:white;border:0;border-radius:8px;padding:10px 15px;font-weight:650;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#e8eef5;color:#26435e}
+.status{padding:11px 13px;border-radius:8px;background:#edf5ff;margin-top:12px;white-space:pre-wrap}
+.status.bad{background:#fff0ee;color:#9b1c1c}.hidden{display:none}
+.dropzone{border:2px dashed #9bb5ce;border-radius:12px;padding:18px;text-align:center;background:#f8fbff;margin-top:12px}
+.dropzone strong,.dropzone span{display:block}.dropzone span{font-size:13px;color:#64748b;margin-top:5px}
+.dropzone.dragover{background:#e8f3ff;border-color:#1d5e9d}
+.tablewrap{overflow:auto;max-height:520px;margin-top:12px}
+table{border-collapse:collapse;font-size:12px;width:100%;min-width:1100px}
+th,td{border:1px solid #dce4ec;padding:7px 8px;text-align:left;vertical-align:top}
+th{background:#edf3f9;position:sticky;top:0;z-index:1}
+.mappingTable{min-width:0}.mappingTable select{width:100%;padding:7px;border:1px solid #ccd7e2;border-radius:6px;background:#fff}
+select,.levelEdit{max-width:240px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;background:white}
+.pill{display:inline-block;border-radius:999px;padding:3px 8px;font-size:12px;background:#e8f4ec;color:#17633a}
+.pill.warn{background:#fff1d6;color:#805000}.pill.bad{background:#fde8e7;color:#9b1c1c}
+.good{background:#e8f7ed;color:#17633a}.badcell{background:#fde8e7;color:#9b1c1c;font-weight:600}
+.warncell{background:#fff3d8;color:#805000}.blocked{background:#f1f3f5;color:#596579}
+.row-bad td{background:#fff0ee}.row-duplicate td{background:#fde8e7;color:#9b1c1c}
+.row-bad td.badcell{background:#f8c9c7}.row-duplicate td.key{border:2px solid #d87c78}
+.state{font-weight:700;min-width:140px}.state-ok{color:#17633a}.state-bad{color:#9b1c1c}.state-warn{color:#805000}
+.errorlist{margin:6px 0;padding-left:18px;color:#9b1c1c}.muted{color:#64748b}
+</style>
+</head>
+<body>
+<main class="wrap">
+<section class="card">
+<h1>Import des vœux initiaux – PEAC</h1>
+<p>Importe le fichier Excel d'origine contenant les six vœux réellement exprimés par les enseignants, avant toute attribution. Les données sont ajoutées à <b>Voeux_initiaux</b> ; les tables historiques ne sont jamais modifiées.</p>
+<p class="sub">Le widget conserve séparément PrenomEnseignant et NomEnseignant. Il ne cherche pas encore à associer un enseignant à une classe : ce rapprochement sera effectué par le futur moteur d'attribution.</p>
+<div id="dropZone" class="dropzone">
+<strong>Dépose ton fichier Excel ici</strong><span>ou sélectionne un fichier .xlsx ou .csv</span>
+<div class="row"><input id="file" type="file" accept=".xlsx,.csv,text/csv"><button id="analyze" disabled>Lire le fichier</button></div>
+</div>
+<div id="status" class="status">En attente du fichier d'origine.</div>
+</section>
+<section id="mappingPanel" class="card hidden"></section>
+<section id="previewCard" class="card hidden">
+<h2>Contrôle avant import</h2><div id="summary"></div>
+<div class="tablewrap"><table id="previewTable"></table></div>
+<div class="row"><button id="importBtn" disabled>Importer les lignes valides</button><button id="cancel" class="secondary">Annuler / choisir un autre fichier</button></div>
+<p class="foot">L'import ajoute uniquement les lignes valides. Les doublons exacts déjà présents ou répétés dans le fichier sont ignorés. Aucune ligne existante n'est écrasée ou supprimée.</p>
+</section>
+</main>
+<script>
+const TARGET='Voeux_initiaux';
+const FIELDS=['AnneeScolaire','Ecole','Cycle','Niveau','PrenomEnseignant','NomEnseignant','Mail','Telephone','Voeu1','Voeu2','Voeu3','Voeu4','Voeu5','Voeu6'];
+const REQUIRED=['AnneeScolaire','Ecole','Cycle','Niveau','PrenomEnseignant','NomEnseignant','Voeu1','Voeu2','Voeu3','Voeu4','Voeu5','Voeu6'];
+const LEVELS=['TPS','PS','MS','GS','CP','CE1','CE2','CM1','CM2','ULIS','UEEA','UPE2A'];
+const $=id=>document.getElementById(id);
+let headers=[],sourceRows=[],mapping={},prepared=[],schoolNames=[],cycleNames=['EE','EM'],existingSignatures=new Set(),fileLoaded=false;
+function status(msg,bad=false){$('status').textContent=msg;$('status').className='status'+(bad?' bad':'')}
+function norm(s){return String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'')}
+function clean(v){return String(v??'').trim()}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+const aliases={
+ AnneeScolaire:['annee scolaire','annee','annee scolaire concernee'],
+ Ecole:['ecole','nom ecole','nom de l ecole','etablissement','etablissement scolaire'],
+ Cycle:['cycle','cycle scolaire'],
+ Niveau:['niveau','niveaux','classe','niveau de classe'],
+ PrenomEnseignant:['prenom','prenom enseignant','prenom de l enseignant','prenom du professeur'],
+ NomEnseignant:['nom','nom enseignant','nom de l enseignant','nom du professeur'],
+ Mail:['mail','email','e mail','adresse mail','courriel'],
+ Telephone:['telephone','tel','numero telephone','telephone enseignant'],
+ Voeu1:['voeu 1','voeu1','vœu 1','choix 1','souhait 1'],
+ Voeu2:['voeu 2','voeu2','vœu 2','choix 2','souhait 2'],
+ Voeu3:['voeu 3','voeu3','vœu 3','choix 3','souhait 3'],
+ Voeu4:['voeu 4','voeu4','vœu 4','choix 4','souhait 4'],
+ Voeu5:['voeu 5','voeu5','vœu 5','choix 5','souhait 5'],
+ Voeu6:['voeu 6','voeu6','vœu 6','choix 6','souhait 6']
+};
+function autoIndex(field){
+ const opts=[field,...(aliases[field]||[])].map(norm);
+ let best=-1,score=0;
+ headers.forEach((h,i)=>{const n=norm(h);let s=opts.includes(n)?100:opts.some(x=>x&&n.includes(x))?60:0;if(s>score){score=s;best=i}});
+ return score>=60?best:-1;
+}
+function csvParse(text){
+ const first=text.split(/\r?\n/).find(x=>x.trim())||'';
+ const sep=(first.split(';').length>first.split(',').length)?';':(first.split('\t').length>first.split(',').length?'\t':',');
+ const out=[];let row=[],cell='',quoted=false;
+ for(let i=0;i<text.length;i++){const c=text[i];if(c==='"'&&quoted&&text[i+1]==='"'){cell+='"';i++}else if(c==='"'){quoted=!quoted}else if(c===sep&&!quoted){row.push(cell);cell=''}else if((c==='\n'||c==='\r')&&!quoted){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.some(x=>x.trim()))out.push(row);row=[];cell=''}else cell+=c}
+ row.push(cell);if(row.some(x=>x.trim()))out.push(row);
+ if(!out.length)throw Error('Le fichier CSV est vide.');
+ return {headers:out[0].map(x=>x.trim()),rows:out.slice(1)};
+}
+function xml(bytes){return new DOMParser().parseFromString(new TextDecoder().decode(bytes),'application/xml')}
+async function unzip(buffer){
+ const u=new Uint8Array(buffer),dv=new DataView(buffer);let end=-1;
+ for(let i=u.length-22;i>=Math.max(0,u.length-65558);i--){if(dv.getUint32(i,true)===0x06054b50){end=i;break}}
+ if(end<0)throw Error('Archive XLSX invalide.');
+ const count=dv.getUint16(end+10,true),offset=dv.getUint32(end+16,true),files={};let p=offset;
+ for(let k=0;k<count;k++){
+  if(dv.getUint32(p,true)!==0x02014b50)throw Error('Index du classeur illisible.');
+  const method=dv.getUint16(p+10,true),size=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),el=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),local=dv.getUint32(p+42,true);
+  const name=new TextDecoder().decode(u.slice(p+46,p+46+nl));p+=46+nl+el+cl;
+  const ln=dv.getUint16(local+26,true),le=dv.getUint16(local+28,true),start=local+30+ln+le,compressed=u.slice(start,start+size);
+  let data=compressed;if(method===8){const ds=new DecompressionStream('deflate-raw');data=new Uint8Array(await new Response(new Blob([compressed]).stream().pipeThrough(ds)).arrayBuffer())}else if(method!==0)throw Error('Compression XLSX non prise en charge.');
+  files[name]=data;
+ }
+ return files;
+}
+function colIndex(ref){let letters=(ref.match(/^[A-Z]+/)||['A'])[0],n=0;for(const c of letters)n=n*26+c.charCodeAt(0)-64;return n-1}
+async function readXlsx(file){
+ const files=await unzip(await file.arrayBuffer()),wb=xml(files['xl/workbook.xml']),rels=xml(files['xl/_rels/workbook.xml.rels']);
+ const sheet=wb.getElementsByTagName('sheet')[0];if(!sheet)throw Error('Aucune feuille trouvée.');
+ const rid=sheet.getAttribute('r:id'),rel=[...rels.getElementsByTagName('Relationship')].find(x=>x.getAttribute('Id')===rid);if(!rel)throw Error('Lien de feuille introuvable.');
+ let path=rel.getAttribute('Target');path=path.startsWith('/')?path.slice(1):'xl/'+path;path=path.replace(/\\/g,'/');while(path.includes('../'))path=path.replace(/[^/]+\/\.\.\//,'');
+ const sx=xml(files[path]);let shared=[];
+ if(files['xl/sharedStrings.xml'])shared=[...xml(files['xl/sharedStrings.xml']).getElementsByTagName('si')].map(si=>[...si.getElementsByTagName('t')].map(t=>t.textContent).join(''));
+ const parsed=[];
+ for(const r of [...sx.getElementsByTagName('row')]){const cells={};for(const c of [...r.getElementsByTagName('c')]){const i=colIndex(c.getAttribute('r')),type=c.getAttribute('t'),v=c.getElementsByTagName('v')[0]?.textContent??'';cells[i]=type==='s'?(shared[Number(v)]??''):type==='inlineStr'?[...c.getElementsByTagName('t')].map(t=>t.textContent).join(''):v}parsed.push(cells)}
+ if(!parsed.length)throw Error('La première feuille est vide.');
+ const max=Math.max(...Object.keys(parsed[0]).map(Number));const h=Array.from({length:max+1},(_,i)=>clean(parsed[0][i]));
+ return {headers:h,rows:parsed.slice(1).filter(r=>Object.values(r).some(v=>clean(v))).map(r=>h.map((_,i)=>r[i]??''))};
+}
+function parseLevels(raw){
+ const s=clean(raw).toUpperCase();if(!s)return {values:[],unknown:[]};
+ const sorted=LEVELS.slice().sort((a,b)=>b.length-a.length),found=[],unknown=[];let i=0,run='';
+ const flush=()=>{if(run){unknown.push(run);run=''}};
+ while(i<s.length){const rest=s.slice(i),hit=sorted.find(x=>rest.startsWith(x));if(hit){flush();found.push(hit);i+=hit.length}else if(/[A-Z0-9]/.test(s[i])){run+=s[i++]}else{flush();i++}}
+ flush();return {values:[...new Set(found)],unknown:[...new Set(unknown)]};
+}
+function parseCycle(raw){const n=clean(raw).toUpperCase();return cycleNames.find(x=>x===n)||''}
+function signature(rec){return JSON.stringify(FIELDS.map(f=>f==='Niveau'?[...(rec[f]||[])].sort():clean(rec[f]).toLowerCase()))}
+async function loadGristLists(){
+ const [schools,old]=await Promise.all([grist.docApi.fetchTable('Table_ecoles'),grist.docApi.fetchTable(TARGET)]);
+ schoolNames=[...new Set((schools.Ecole||[]).map(clean).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
+ cycleNames=[...new Set((schools.Cycle||[]).map(x=>clean(x).toUpperCase()).filter(Boolean))];if(!cycleNames.length)cycleNames=['EE','EM'];
+ existingSignatures=new Set((old.id||[]).map((_,i)=>{const r={};FIELDS.forEach(f=>r[f]=old[f]?.[i]??'');return signature(r)}));
+ if(!schoolNames.length)throw Error('Aucune école trouvée dans Table_ecoles. Vérifie que cette table contient bien les écoles.');
+}
+function showMapping(){
+ const body=FIELDS.map(f=>{const idx=autoIndex(f),req=REQUIRED.includes(f);return '<tr><td><b>'+esc(f)+'</b> '+(req?'<span class="pill warn">à associer</span>':'<span class="muted">facultatif</span>')+'</td><td><select class="map" data-field="'+f+'"><option value="">— Ne pas importer —</option>'+headers.map((h,i)=>'<option value="'+i+'" '+(i===idx?'selected':'')+'>'+esc(h||'(colonne sans nom)')+'</option>').join('')+'</select></td></tr>'}).join('');
+ $('mappingPanel').innerHTML='<h2>Correspondance des colonnes</h2><p>Vérifie les associations proposées entre le fichier d’origine et la table <b>Voeux_initiaux</b>. Les six colonnes de vœux doivent être présentes dans le fichier. Mail et Telephone peuvent rester vides si le fichier ne les contient pas.</p><table class="mappingTable"><thead><tr><th>Colonne Grist</th><th>Colonne du fichier</th></tr></thead><tbody>'+body+'</tbody></table><div class="row"><button id="validateMap">Valider et contrôler les données</button></div>';
+ $('mappingPanel').classList.remove('hidden');$('validateMap').onclick=analyzeRows;
+}
+$('file').onchange=()=>{const f=$('file').files[0];$('analyze').disabled=!f;$('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');status(f?'Fichier sélectionné : '+f.name:'En attente du fichier d’origine.')};
+const dz=$('dropZone');dz.ondragover=e=>{e.preventDefault();dz.classList.add('dragover')};dz.ondragleave=()=>dz.classList.remove('dragover');dz.ondrop=e=>{e.preventDefault();dz.classList.remove('dragover');const f=e.dataTransfer.files[0];if(!f)return;const dt=new DataTransfer();dt.items.add(f);$('file').files=dt.files;$('file').onchange()};
+$('analyze').onclick=async()=>{
+ try{const f=$('file').files[0];if(!f)return;status('Lecture du fichier…');
+ const ext=f.name.toLowerCase().split('.').pop();const result=ext==='csv'?csvParse(await f.text()):ext==='xlsx'?await readXlsx(f):null;
+ if(!result)throw Error('Format non pris en charge. Utilise .xlsx ou .csv.');
+ headers=result.headers;sourceRows=result.rows;if(!headers.length)throw Error('Les en-têtes de colonnes sont introuvables.');
+ await loadGristLists();showMapping();status(sourceRows.length+' lignes lues. Vérifie maintenant les correspondances.');
+ }catch(e){status('Erreur de lecture : '+(e.message||e),true)}
+};
+function analyzeRows(){
+ mapping={};document.querySelectorAll('.map').forEach(s=>mapping[s.dataset.field]=s.value===''?null:Number(s.value));
+ const missing=REQUIRED.filter(f=>mapping[f]===null||mapping[f]===undefined);
+ if(missing.length){status('Il manque une correspondance pour : '+missing.join(', ')+'.',true);return}
+ $('mappingPanel').classList.add('hidden');
+ prepared=sourceRows.map((row,i)=>{
+  const raw={};FIELDS.forEach(f=>raw[f]=mapping[f]===null||mapping[f]===undefined?'':row[mapping[f]]);
+  const rec={};FIELDS.forEach(f=>rec[f]=clean(raw[f]));
+  const errors=[],warnings=[];
+  if(!rec.AnneeScolaire)errors.push('Année scolaire vide');
+  else if(!/^\d{4}\s*[-–]\s*\d{4}$/.test(rec.AnneeScolaire))warnings.push('Format d’année scolaire inhabituel');
+  const school=schoolNames.find(x=>norm(x)===norm(rec.Ecole));if(!school)errors.push('École inconnue dans Table_ecoles');else rec.Ecole=school;
+  const cyc=parseCycle(rec.Cycle);if(!cyc)errors.push('Cycle inconnu (valeurs attendues : '+cycleNames.join(', ')+')');else rec.Cycle=cyc;
+  const lev=parseLevels(rec.Niveau);rec.Niveau=lev.values;if(!lev.values.length)errors.push('Aucun niveau reconnu');if(lev.unknown.length)errors.push('Niveau(x) non reconnu(s) : '+lev.unknown.join(', '));
+  if(!rec.NomEnseignant&&!rec.PrenomEnseignant)errors.push('Nom et prénom de l’enseignant sont tous deux vides');
+  if(!FIELDS.slice(8).some(f=>rec[f]))errors.push('Les six vœux sont vides');
+  if(rec.PrenomEnseignant&&!rec.NomEnseignant)warnings.push('NomEnseignant vide');
+  if(rec.NomEnseignant&&!rec.PrenomEnseignant)warnings.push('PrenomEnseignant vide');
+  const sig=signature(rec);const duplicateExisting=existingSignatures.has(sig);
+  return {index:i,excelRow:i+2,raw,record:rec,errors,warnings,signature:sig,duplicateExisting,duplicateFile:false};
+ });
+ const seen=new Set();prepared.forEach(x=>{if(seen.has(x.signature))x.duplicateFile=true;else seen.add(x.signature)});
+ renderPreview();$('previewCard').classList.remove('hidden');
+ const ready=prepared.filter(x=>!x.errors.length&&!x.duplicateExisting&&!x.duplicateFile).length;
+ status('Contrôle terminé : '+prepared.length+' lignes examinées, '+ready+' prêtes à importer.');
+}
+function renderPreview(){
+ const ready=prepared.filter(x=>!x.errors.length&&!x.duplicateExisting&&!x.duplicateFile).length;
+ const errors=prepared.filter(x=>x.errors.length).length,dups=prepared.filter(x=>x.duplicateExisting||x.duplicateFile).length;
+ const warns=prepared.filter(x=>x.warnings.length).length;
+ $('summary').innerHTML='<p><b>'+prepared.length+'</b> lignes examinées · <b>'+ready+'</b> prêtes à importer · <b>'+errors+'</b> en erreur · <b>'+dups+'</b> doublons ignorés · <b>'+warns+'</b> avec avertissement</p><p class="sub">Les écoles sont rapprochées des valeurs déjà présentes dans Table_ecoles. Les niveaux sont enregistrés en choix multiple. Les vœux restent du texte brut, sans être interprétés ni attribués.</p>';
+ let html='<thead><tr>'+FIELDS.map(f=>'<th>'+esc(f)+'</th>').join('')+'<th>Contrôle</th></tr></thead><tbody>';
+ prepared.slice(0,150).forEach((x)=>{
+  const dup=x.duplicateExisting||x.duplicateFile,bad=x.errors.length>0;
+  html+='<tr class="'+(dup?'row-duplicate':bad?'row-bad':'')+'">';
+  FIELDS.forEach(f=>{
+   let val=x.record[f];if(f==='Niveau')val=val.join(' · ');
+   let cls=dup?'blocked':bad?'':'good';
+   if((f==='Ecole'&&x.errors.some(e=>e.startsWith('École')))||(f==='Cycle'&&x.errors.some(e=>e.startsWith('Cycle')))||(f==='Niveau'&&x.errors.some(e=>e.startsWith('Niveau'))))cls='badcell';
+   html+='<td class="'+cls+'">'+esc(val||'—')+'</td>';
+  });
+  const messages=[...x.errors,...x.warnings];
+  const state=dup?'DOUBLON — ignoré':bad?'À CORRIGER':x.warnings.length?'PRÊT — vérifier avertissement':'PRÊT À IMPORTER';
+  html+='<td class="state '+(dup||bad?'state-bad':x.warnings.length?'state-warn':'state-ok')+'">'+state+(messages.length?'<ul class="errorlist">'+messages.map(m=>'<li>'+esc(m)+'</li>').join('')+'</ul>':'')+'</td></tr>';
+ });
+ html+='</tbody>';$('previewTable').innerHTML=html;
+ if(prepared.length>150)$('summary').innerHTML+='<p class="foot">Aperçu limité aux 150 premières lignes ; toutes les lignes valides seront prises en compte lors de l’import.</p>';
+ $('importBtn').disabled=ready===0;
+}
+$('importBtn').onclick=async()=>{
+ const rows=prepared.filter(x=>!x.errors.length&&!x.duplicateExisting&&!x.duplicateFile);
+ if(!rows.length){status('Aucune ligne valide à importer.',true);return}
+ $('importBtn').disabled=true;status('Import dans Grist en cours : '+rows.length+' lignes…');
+ try{
+  const actions=rows.map(x=>{const r={...x.record};return ['AddRecord',TARGET,null,r]});
+  await grist.docApi.applyUserActions(actions);
+  status('Import terminé : '+rows.length+' ligne(s) ajoutée(s) à Voeux_initiaux. Les doublons et les lignes en erreur ont été écartés.');
+  $('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');$('file').value='';$('analyze').disabled=true;
+ }catch(e){status('Erreur pendant l’import Grist : '+(e.message||e),true);$('importBtn').disabled=false}
+};
+$('cancel').onclick=()=>{$('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');$('file').value='';$('analyze').disabled=true;prepared=[];status('Import annulé. En attente d’un nouveau fichier.')};
+grist.ready({requiredAccess:'full'});
+</script>
+</body></html>

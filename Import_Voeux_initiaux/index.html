@@ -143,6 +143,7 @@ function sameClassLevels(c,r){const a=choiceValues(c.Niveau).map(norm).sort(),b=
 function overlappingLevels(c,r){const a=choiceValues(c.Niveau).map(norm),b=choiceValues(r.Niveau).map(norm);return a.some(v=>b.includes(v))}
 async function loadGristLists(){
  const [schools,old]=await Promise.all([grist.docApi.fetchTable('Table_ecoles'),grist.docApi.fetchTable(TARGET)]);
+ if(!Object.prototype.hasOwnProperty.call(old,'RefClasse'))throw Error('Dans Voeux_initiaux, la colonne RefClasse est introuvable. Elle doit être une référence vers Table_ecoles, affichant RefClasse.');
  const requiredSchoolCols=['RefClasse','AnneeScolaire','Ecole','Cycle','Niveau'];const missingSchool=requiredSchoolCols.filter(c=>!Object.prototype.hasOwnProperty.call(schools,c));if(missingSchool.length)throw Error('Dans Table_ecoles, colonne(s) introuvable(s) : '+missingSchool.join(', '));
  classRows=(schools.id||[]).map((id,i)=>({id,RefClasse:clean(schools.RefClasse[i]),AnneeScolaire:clean(schools.AnneeScolaire[i]),Ecole:clean(schools.Ecole[i]),Cycle:clean(schools.Cycle[i]),Niveau:schools.Niveau[i]}));
  const missingRefs=classRows.filter(c=>!c.RefClasse);if(missingRefs.length)throw Error('La colonne Table_ecoles.RefClasse est vide pour '+missingRefs.length+' classe(s). Renseigne tous les identifiants avant de lancer le rapprochement.');

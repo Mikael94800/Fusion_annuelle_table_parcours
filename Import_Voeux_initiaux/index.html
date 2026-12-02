@@ -40,7 +40,7 @@ select,.levelEdit{max-width:240px;padding:6px;border:1px solid #cbd5e1;border-ra
 <section class="card">
 <h1>Import des vœux initiaux – PEAC</h1>
 <p>Importe le fichier Excel d'origine contenant les six vœux réellement exprimés par les enseignants, avant toute attribution. Les données sont ajoutées à <b>Voeux_initiaux</b> ; les tables historiques ne sont jamais modifiées.</p>
-<p class="sub">Le widget conserve séparément PrenomEnseignant et NomEnseignant. Il ne cherche pas encore à associer un enseignant à une classe : ce rapprochement sera effectué par le futur moteur d'attribution.</p>
+<p class="sub">Le widget conserve séparément PrenomEnseignant et NomEnseignant, puis rattache chaque fiche à une classe de Table_ecoles à l'aide du même rapprochement que le widget de fusion PEAC. Les cas sans correspondance exacte sont soumis à validation.</p>
 <div id="dropZone" class="dropzone">
 <strong>Dépose ton fichier Excel ici</strong><span>ou sélectionne un fichier .xlsx ou .csv</span>
 <div class="row"><input id="file" type="file" accept=".xlsx,.csv,text/csv"><button id="analyze" disabled>Lire le fichier</button></div>
@@ -48,6 +48,7 @@ select,.levelEdit{max-width:240px;padding:6px;border:1px solid #cbd5e1;border-ra
 <div id="status" class="status">En attente du fichier d'origine.</div>
 </section>
 <section id="mappingPanel" class="card hidden"></section>
+<section id="matchingPanel" class="card hidden"></section>
 <section id="previewCard" class="card hidden">
 <h2>Contrôle avant import</h2><div id="summary"></div>
 <div class="tablewrap"><table id="previewTable"></table></div>
@@ -61,7 +62,7 @@ const FIELDS=['AnneeScolaire','Ecole','Cycle','Niveau','PrenomEnseignant','NomEn
 const REQUIRED=['AnneeScolaire','Ecole','Cycle','Niveau','PrenomEnseignant','NomEnseignant','Voeu1','Voeu2','Voeu3','Voeu4','Voeu5','Voeu6'];
 const LEVELS=['TPS','PS','MS','GS','CP','CE1','CE2','CM1','CM2','ULIS','UEEA','UPE2A'];
 const $=id=>document.getElementById(id);
-let headers=[],sourceRows=[],mapping={},prepared=[],schoolNames=[],cycleNames=['EE','EM'],existingSignatures=new Set(),fileLoaded=false;
+let headers=[],sourceRows=[],mapping={},prepared=[],schoolNames=[],cycleNames=['EE','EM'],existingSignatures=new Set(),classRows=[],matchingQueue=[],matchingDecisions={},matchCurrent=0;
 function status(msg,bad=false){$('status').textContent=msg;$('status').className='status'+(bad?' bad':'')}
 function norm(s){return String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'')}
 function clean(v){return String(v??'').trim()}
@@ -135,9 +136,17 @@ function parseLevels(raw){
  flush();return {values:[...new Set(found)],unknown:[...new Set(unknown)]};
 }
 function parseCycle(raw){const n=clean(raw).toUpperCase();return cycleNames.find(x=>x===n)||''}
-function signature(rec){return JSON.stringify(FIELDS.map(f=>f==='Niveau'?[...(rec[f]||[])].sort():clean(rec[f]).toLowerCase()))}
+function choiceValues(v){if(Array.isArray(v)&&v[0]==='L')return v.slice(1).map(clean).filter(Boolean);if(Array.isArray(v))return v.map(clean).filter(Boolean);if(v===null||v===undefined||v==='')return [];return [clean(v)]}
+function signature(rec){return JSON.stringify(FIELDS.map(f=>f==='Niveau'?choiceValues(rec[f]).map(norm).sort():norm(rec[f])))}
+function sameBaseClass(c,r){return ['AnneeScolaire','Cycle','Ecole'].every(f=>norm(c[f])===norm(r[f]))}
+function sameClassLevels(c,r){const a=choiceValues(c.Niveau).map(norm).sort(),b=choiceValues(r.Niveau).map(norm).sort();return a.length===b.length&&a.every((v,i)=>v===b[i])}
+function overlappingLevels(c,r){const a=choiceValues(c.Niveau).map(norm),b=choiceValues(r.Niveau).map(norm);return a.some(v=>b.includes(v))}
 async function loadGristLists(){
  const [schools,old]=await Promise.all([grist.docApi.fetchTable('Table_ecoles'),grist.docApi.fetchTable(TARGET)]);
+ const requiredSchoolCols=['RefClasse','AnneeScolaire','Ecole','Cycle','Niveau'];const missingSchool=requiredSchoolCols.filter(c=>!Object.prototype.hasOwnProperty.call(schools,c));if(missingSchool.length)throw Error('Dans Table_ecoles, colonne(s) introuvable(s) : '+missingSchool.join(', '));
+ classRows=(schools.id||[]).map((id,i)=>({id,RefClasse:clean(schools.RefClasse[i]),AnneeScolaire:clean(schools.AnneeScolaire[i]),Ecole:clean(schools.Ecole[i]),Cycle:clean(schools.Cycle[i]),Niveau:schools.Niveau[i]}));
+ const missingRefs=classRows.filter(c=>!c.RefClasse);if(missingRefs.length)throw Error('La colonne Table_ecoles.RefClasse est vide pour '+missingRefs.length+' classe(s). Renseigne tous les identifiants avant de lancer le rapprochement.');
+ const refSet=new Set();for(const c of classRows){if(refSet.has(c.RefClasse))throw Error('RefClasse en double dans Table_ecoles : '+c.RefClasse);refSet.add(c.RefClasse)}
  schoolNames=[...new Set((schools.Ecole||[]).map(clean).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
  cycleNames=[...new Set((schools.Cycle||[]).map(x=>clean(x).toUpperCase()).filter(Boolean))];if(!cycleNames.length)cycleNames=['EE','EM'];
  existingSignatures=new Set((old.id||[]).map((_,i)=>{const r={};FIELDS.forEach(f=>r[f]=old[f]?.[i]??'');return signature(r)}));
@@ -148,7 +157,7 @@ function showMapping(){
  $('mappingPanel').innerHTML='<h2>Correspondance des colonnes</h2><p>Vérifie les associations proposées entre le fichier d’origine et la table <b>Voeux_initiaux</b>. Les six colonnes de vœux doivent être présentes dans le fichier. Mail et Telephone peuvent rester vides si le fichier ne les contient pas.</p><table class="mappingTable"><thead><tr><th>Colonne Grist</th><th>Colonne du fichier</th></tr></thead><tbody>'+body+'</tbody></table><div class="row"><button id="validateMap">Valider et contrôler les données</button></div>';
  $('mappingPanel').classList.remove('hidden');$('validateMap').onclick=analyzeRows;
 }
-$('file').onchange=()=>{const f=$('file').files[0];$('analyze').disabled=!f;$('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');status(f?'Fichier sélectionné : '+f.name:'En attente du fichier d’origine.')};
+$('file').onchange=()=>{const f=$('file').files[0];$('analyze').disabled=!f;$('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');$('matchingPanel').classList.add('hidden');status(f?'Fichier sélectionné : '+f.name:'En attente du fichier d’origine.')};
 const dz=$('dropZone');dz.ondragover=e=>{e.preventDefault();dz.classList.add('dragover')};dz.ondragleave=()=>dz.classList.remove('dragover');dz.ondrop=e=>{e.preventDefault();dz.classList.remove('dragover');const f=e.dataTransfer.files[0];if(!f)return;const dt=new DataTransfer();dt.items.add(f);$('file').files=dt.files;$('file').onchange()};
 $('analyze').onclick=async()=>{
  try{const f=$('file').files[0];if(!f)return;status('Lecture du fichier…');
@@ -180,16 +189,74 @@ function analyzeRows(){
   return {index:i,excelRow:i+2,raw,record:rec,errors,warnings,signature:sig,duplicateExisting,duplicateFile:false};
  });
  const seen=new Set();prepared.forEach(x=>{if(seen.has(x.signature))x.duplicateFile=true;else seen.add(x.signature)});
- renderPreview();$('previewCard').classList.remove('hidden');
+ prepareMatches();
+ $('previewCard').classList.remove('hidden');
  const ready=prepared.filter(x=>!x.errors.length&&!x.duplicateExisting&&!x.duplicateFile).length;
- status('Contrôle terminé : '+prepared.length+' lignes examinées, '+ready+' prêtes à importer.');
+ if(matchingQueue.length){$('matchingPanel').classList.remove('hidden');showMatching(0);status('Contrôle terminé : '+prepared.length+' lignes examinées. '+matchingQueue.length+' rapprochement(s) nécessitent une validation.')}
+ else{$('matchingPanel').classList.add('hidden');renderPreview();status('Contrôle terminé : '+prepared.length+' lignes examinées, '+ready+' prêtes à importer.')}
+}
+function prepareMatches(){
+ matchingQueue=[];matchingDecisions={};matchCurrent=0;
+ const usedExact=new Set();
+ const eligible=prepared.filter(x=>!x.errors.length&&!x.duplicateExisting&&!x.duplicateFile);
+ for(const item of eligible){
+  const r=item.record;
+  const candidates=classRows.filter(c=>!usedExact.has(c.id)&&sameBaseClass(c,r));
+  const exact=candidates.filter(c=>sameClassLevels(c,r));
+  if(exact.length){
+   const chosen=exact[0];usedExact.add(chosen.id);item.refClasse=chosen.id;item.refLabel=chosen.RefClasse;item.matchMode='Correspondance exacte';
+  }else{
+   const overlap=candidates.filter(c=>overlappingLevels(c,r));
+   matchingQueue.push({item,candidates:overlap});
+  }
+ }
+}
+function showMatching(i){
+ matchCurrent=i;
+ const m=matchingQueue[i],r=m.item.record;
+ $('matchingPanel').innerHTML='<h2>Rapprochement des fiches de vœux avec les classes</h2>'+
+  '<p>Fiche '+(i+1)+' sur '+matchingQueue.length+' — <b>'+esc(r.PrenomEnseignant+' '+r.NomEnseignant)+'</b>, '+esc(r.Ecole)+', '+esc(r.Cycle)+', niveaux : <b>'+esc(choiceValues(r.Niveau).join(' / '))+'</b>, année '+esc(r.AnneeScolaire)+'.</p>'+
+  '<p class="sub">Aucune classe disponible ne présente exactement les mêmes niveaux. Comme dans le widget de fusion, voici les classes de la même école, du même cycle et de la même année qui partagent au moins un niveau. Si aucune proposition ne convient, choisis « Ne pas rattacher ».</p>'+
+  '<div id="matchChoices" class="choices"></div><div class="row"><button id="matchPrev" class="secondary">Précédent</button><button id="matchNext">Valider et suivant</button></div>';
+ const box=$('matchChoices');
+ const reserved=new Set();
+ matchingQueue.forEach((other,j)=>{if(j!==i&&Object.prototype.hasOwnProperty.call(matchingDecisions,j)&&matchingDecisions[j])reserved.add(String(matchingDecisions[j]))});
+ m.candidates.filter(c=>!reserved.has(String(c.id))).forEach(c=>{
+  const label=document.createElement('label'),radio=document.createElement('input');radio.type='radio';radio.name='matchChoice';radio.value=String(c.id);radio.checked=String(matchingDecisions[i]||'')===String(c.id);
+  label.append(radio,document.createTextNode(' Classe '+c.RefClasse+' — '+choiceValues(c.Niveau).join(' / ')));box.append(label);
+ });
+ const none=document.createElement('label'),radio=document.createElement('input');radio.type='radio';radio.name='matchChoice';radio.value='';radio.checked=Object.prototype.hasOwnProperty.call(matchingDecisions,i)&&!matchingDecisions[i];
+ none.append(radio,document.createTextNode(' Ne pas rattacher cette fiche à une classe'));box.append(none);
+ if(!m.candidates.length){const p=document.createElement('p');p.className='warn';p.textContent='Aucune classe présentant un niveau commun n’a été trouvée pour cette école, ce cycle et cette année.';box.prepend(p)}
+ $('matchPrev').disabled=i===0;
+ $('matchNext').textContent=i===matchingQueue.length-1?'Valider et terminer':'Valider et suivant';
+ $('matchPrev').onclick=()=>showMatching(matchCurrent-1);
+ $('matchNext').onclick=()=>{
+  const selected=document.querySelector('input[name="matchChoice"]:checked');
+  if(!selected){status('Choisis une classe ou « Ne pas rattacher ».',true);return}
+  matchingDecisions[matchCurrent]=selected.value;
+  if(matchCurrent<matchingQueue.length-1)showMatching(matchCurrent+1);else finishMatching();
+ };
+}
+function finishMatching(){
+ matchingQueue.forEach((m,i)=>{
+  const selected=matchingDecisions[i];
+  if(selected){
+   const c=m.candidates.find(x=>String(x.id)===String(selected));
+   if(c){m.item.refClasse=c.id;m.item.refLabel=c.RefClasse;m.item.matchMode='Choix manuel validé'}
+  }else{m.item.refClasse=null;m.item.refLabel='';m.item.matchMode='Sans rattachement'}
+ });
+ $('matchingPanel').classList.add('hidden');
+ renderPreview();
+ const ready=prepared.filter(x=>!x.errors.length&&!x.duplicateExisting&&!x.duplicateFile).length;
+ status('Rapprochement terminé : '+ready+' fiche(s) prêtes à importer.');
 }
 function renderPreview(){
  const ready=prepared.filter(x=>!x.errors.length&&!x.duplicateExisting&&!x.duplicateFile).length;
  const errors=prepared.filter(x=>x.errors.length).length,dups=prepared.filter(x=>x.duplicateExisting||x.duplicateFile).length;
- const warns=prepared.filter(x=>x.warnings.length).length;
- $('summary').innerHTML='<p><b>'+prepared.length+'</b> lignes examinées · <b>'+ready+'</b> prêtes à importer · <b>'+errors+'</b> en erreur · <b>'+dups+'</b> doublons ignorés · <b>'+warns+'</b> avec avertissement</p><p class="sub">Les écoles sont rapprochées des valeurs déjà présentes dans Table_ecoles. Les niveaux sont enregistrés en choix multiple. Les vœux restent du texte brut, sans être interprétés ni attribués.</p>';
- let html='<thead><tr>'+FIELDS.map(f=>'<th>'+esc(f)+'</th>').join('')+'<th>Contrôle</th></tr></thead><tbody>';
+ const warns=prepared.filter(x=>x.warnings.length||x.matchMode==='Sans rattachement').length;
+ $('summary').innerHTML='<p><b>'+prepared.length+'</b> lignes examinées · <b>'+ready+'</b> prêtes à importer · <b>'+errors+'</b> en erreur · <b>'+dups+'</b> doublons ignorés · <b>'+warns+'</b> avec avertissement ou sans classe</p><p class="sub">Les rapprochements exacts suivent le même principe que le widget de fusion : année, cycle, école et ensemble des niveaux. En cas d’absence de correspondance exacte, une validation manuelle est proposée. RefClasse est enregistré comme référence vers Table_ecoles.</p>';
+ let html='<thead><tr>'+FIELDS.map(f=>'<th>'+esc(f)+'</th>').join('')+'<th>RefClasse</th><th>Mode de rapprochement</th><th>Contrôle</th></tr></thead><tbody>';
  prepared.slice(0,150).forEach((x)=>{
   const dup=x.duplicateExisting||x.duplicateFile,bad=x.errors.length>0;
   html+='<tr class="'+(dup?'row-duplicate':bad?'row-bad':'')+'">';
@@ -199,9 +266,10 @@ function renderPreview(){
    if((f==='Ecole'&&x.errors.some(e=>e.startsWith('École')))||(f==='Cycle'&&x.errors.some(e=>e.startsWith('Cycle')))||(f==='Niveau'&&x.errors.some(e=>e.startsWith('Niveau'))))cls='badcell';
    html+='<td class="'+cls+'">'+esc(val||'—')+'</td>';
   });
-  const messages=[...x.errors,...x.warnings];
-  const state=dup?'DOUBLON — ignoré':bad?'À CORRIGER':x.warnings.length?'PRÊT — vérifier avertissement':'PRÊT À IMPORTER';
-  html+='<td class="state '+(dup||bad?'state-bad':x.warnings.length?'state-warn':'state-ok')+'">'+state+(messages.length?'<ul class="errorlist">'+messages.map(m=>'<li>'+esc(m)+'</li>').join('')+'</ul>':'')+'</td></tr>';
+  html+='<td class="'+(x.refClasse?'good':'warncell')+'">'+esc(x.refLabel||'—')+'</td><td>'+esc(x.matchMode||'—')+'</td>';
+  const messages=[...x.errors,...x.warnings];if(x.matchMode==='Sans rattachement')messages.push('Aucune classe n’a été retenue : RefClasse restera vide');
+  const state=dup?'DOUBLON — ignoré':bad?'À CORRIGER':x.matchMode==='Sans rattachement'?'PRÊT — sans classe':x.warnings.length?'PRÊT — vérifier avertissement':'PRÊT À IMPORTER';
+  html+='<td class="state '+(dup||bad?'state-bad':(x.warnings.length||x.matchMode==='Sans rattachement')?'state-warn':'state-ok')+'">'+state+(messages.length?'<ul class="errorlist">'+messages.map(m=>'<li>'+esc(m)+'</li>').join('')+'</ul>':'')+'</td></tr>';
  });
  html+='</tbody>';$('previewTable').innerHTML=html;
  if(prepared.length>150)$('summary').innerHTML+='<p class="foot">Aperçu limité aux 150 premières lignes ; toutes les lignes valides seront prises en compte lors de l’import.</p>';
@@ -212,13 +280,13 @@ $('importBtn').onclick=async()=>{
  if(!rows.length){status('Aucune ligne valide à importer.',true);return}
  $('importBtn').disabled=true;status('Import dans Grist en cours : '+rows.length+' lignes…');
  try{
-  const actions=rows.map(x=>{const r={...x.record,Niveau:['L',...(x.record.Niveau||[])]};return ['AddRecord',TARGET,null,r]});
+  const actions=rows.map(x=>{const r={...x.record,Niveau:['L',...(x.record.Niveau||[])],RefClasse:x.refClasse||null};return ['AddRecord',TARGET,null,r]});
   await grist.docApi.applyUserActions(actions);
   status('Import terminé : '+rows.length+' ligne(s) ajoutée(s) à Voeux_initiaux. Les doublons et les lignes en erreur ont été écartés.');
-  $('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');$('file').value='';$('analyze').disabled=true;
+  $('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');$('matchingPanel').classList.add('hidden');$('file').value='';$('analyze').disabled=true;
  }catch(e){status('Erreur pendant l’import Grist : '+(e.message||e),true);$('importBtn').disabled=false}
 };
-$('cancel').onclick=()=>{$('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');$('file').value='';$('analyze').disabled=true;prepared=[];status('Import annulé. En attente d’un nouveau fichier.')};
+$('cancel').onclick=()=>{$('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');$('matchingPanel').classList.add('hidden');$('file').value='';$('analyze').disabled=true;prepared=[];matchingQueue=[];matchingDecisions={};status('Import annulé. En attente d’un nouveau fichier.')};
 grist.ready({requiredAccess:'full'});
 </script>
 </body></html>

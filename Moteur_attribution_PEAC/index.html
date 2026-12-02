@@ -396,7 +396,7 @@ function analyze(){
   '<div class="issue success"><b>Les deux tables de résultats sont prêtes.</b><div>Les '+Object.values(outputSpecs).reduce((n,a)=>n+a.length,0)+' colonnes attendues ont été trouvées. Le widget n’a encore rien écrit dans ces tables.</div></div>';
  const errors=issues.filter(x=>x.level==='error').length,warns=issues.filter(x=>x.level==='warn').length;
  const ready=errors===0&&classes.length>0&&parcours.length>0;
- $('overview').classList.remove('hidden');$('checks').classList.remove('hidden');$('details').classList.remove('hidden');
+ $('overview').classList.remove('hidden');$('checks').classList.remove('hidden');$('details').classList.remove('hidden');$('candidateAnalysis').classList.remove('hidden');
  $('metrics').innerHTML=[
   ['Classes',classes.length],['Fiches de vœux',wishes.length],['Parcours au catalogue',parcours.length],['Parcours actifs',parcours.filter(p=>clean(p.RangPriorite)!=='SUPPRIME').length],['Règles spéciales actives',rules.length],['Budget maximal',configs.length===1?num(configs[0].BudgetMax).toLocaleString('fr-FR')+' €':'—']
  ].map(x=>'<div class="metric"><b>'+x[1]+'</b><span>'+x[0]+'</span></div>').join('');

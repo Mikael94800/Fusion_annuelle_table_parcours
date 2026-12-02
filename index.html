@@ -93,7 +93,7 @@ function parseLevelsDetailed(raw){
  const flushUnknown=()=>{if(unknownRun){unknown.push(unknownRun);unknownRun=''}};
  while(i<text.length){
   const rest=text.slice(i);
-  const code=codes.find(level=>rest.startsWith(level)&&!/^\\d/.test(rest.slice(level.length)));
+  const code=codes.find(level=>rest.startsWith(level)&&!/^\d/.test(rest.slice(level.length)));
   if(code){flushUnknown();found.push(code);i+=code.length;continue}
   const ch=text[i];
   if(/[A-Z0-9]/.test(ch)){unknownRun+=ch;i++}
@@ -176,7 +176,7 @@ async function runAnalysis(){
     TypeParcours:normalizeChoice(raw.TypeParcours,TYPE,'TypeParcours',rowNo,errs,warn,true),Niveau:parseLevels(raw.Niveau),NombreSeances:num(raw.NombreSeances,'NombreSeances',rowNo,errs)
    }}
   });
-  mappedRows.forEach(x=>x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo))&&!existingYears.has(x.record.AnneeScolaire));
+  mappedRows.forEach(x=>{const levelCheck=parseLevelsDetailed(x.rawNiveau);x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo))&&!existingYears.has(x.record.AnneeScolaire)&&!levelCheck.empty&&!levelCheck.unknown.length});
   mappedRows.forEach((x,i)=>x.duplicateFile=mappedRows.slice(0,i).some(y=>y.key===x.key));
   const extra=headers.filter((h,i)=>!EXPECTED.some(t=>sourceMap[t]===i));
   renderPreview(errs,warn,extra);$('previewCard').classList.remove('hidden');$('importBtn').disabled=!mappedRows.some(x=>x.valid&&!existingKeys.has(x.key)&&!existingYears.has(x.record.AnneeScolaire)&&!x.duplicateFile);
@@ -197,7 +197,7 @@ function renderPreview(errs,warns,extra){
   const rowErrs=errs.filter(e=>e.startsWith('Ligne '+x.rowNo+' :'));
   const isBlocked=existingYears.has(x.record.AnneeScolaire);
   const isDuplicate=existingKeys.has(x.key)||x.duplicateFile;
-  const isInvalid=rowErrs.length>0;
+  const isInvalid=rowErrs.length>0||(!x.valid&&!isBlocked&&!isDuplicate);
   const unknownType=Array.isArray(x.record.TypeParcours)&&x.record.TypeParcours.some(v=>!TYPE.includes(v));
   let state=isBlocked?'ANNÉE DÉJÀ EXISTANTE — BLOQUÉ':isDuplicate?'DOUBLON — IGNORÉ':isInvalid?'ERREUR — À CORRIGER':unknownType?'CHOIX À CORRIGER':'PRÊT À IMPORTER';
   let stateClass=isBlocked||isDuplicate?'state-blocked':isInvalid?'state-error':x.valid?'state-ready':'state-error';
@@ -224,7 +224,7 @@ function renderPreview(errs,warns,extra){
  });
  html+='</tbody>';$('previewTable').innerHTML=html;
  document.querySelectorAll('.typeFix').forEach(sel=>sel.addEventListener('change',()=>{const row=Number(sel.dataset.row),unknown=sel.dataset.value,choice=sel.value;if(!choice)return;const rec=mappedRows[row].record.TypeParcours;const pos=rec.indexOf(unknown);if(pos>=0)rec[pos]=choice;mappedRows[row].record.TypeParcours=[...new Set(rec.filter(Boolean))];const rowNo=mappedRows[row].rowNo;for(let wi=warns.length-1;wi>=0;wi--)if(warns[wi].startsWith('Ligne '+rowNo+' : valeur TypeParcours inconnue'))warns.splice(wi,1);renderPreview(errs,warns,extra);}));
- document.querySelectorAll('.levelEdit').forEach(input=>input.addEventListener('change',()=>{const row=Number(input.dataset.row),x=mappedRows[row];x.rawNiveau=input.value; x.record.Niveau=parseLevels(input.value);renderPreview(errs,warns,extra);}));
+ document.querySelectorAll('.levelEdit').forEach(input=>input.addEventListener('change',()=>{const row=Number(input.dataset.row),x=mappedRows[row];x.rawNiveau=input.value; x.record.Niveau=parseLevels(input.value);const levelCheck=parseLevelsDetailed(x.rawNiveau);x.valid=!errs.some(e=>e.startsWith('Ligne '+x.rowNo))&&!existingYears.has(x.record.AnneeScolaire)&&!levelCheck.empty&&!levelCheck.unknown.length; $('importBtn').disabled=!mappedRows.some(y=>y.valid&&!existingKeys.has(y.key)&&!existingYears.has(y.record.AnneeScolaire)&&!y.duplicateFile);renderPreview(errs,warns,extra);}));
  if(rows.length>100)$('summary').innerHTML+='<p>Affichage limité aux 100 premières lignes pour l’aperçu.</p>';
 }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}

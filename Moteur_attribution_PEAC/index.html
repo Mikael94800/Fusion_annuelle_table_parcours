@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Préparation du moteur d’attribution PEAC</title>
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2937;background:#f4f7fb}
+*{box-sizing:border-box}body{margin:0;padding:18px}.wrap{max-width:1180px;margin:auto}
+.card{background:#fff;border:1px solid #dbe3ec;border-radius:13px;padding:18px;margin-bottom:15px;box-shadow:0 2px 8px #172b4d08}
+h1{font-size:23px;margin:0 0 8px;color:#183b64}h2{font-size:18px;margin:0 0 12px;color:#183b64}
+p{line-height:1.5}.sub,.foot{color:#64748b;font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:12px}
+.field{display:flex;flex-direction:column;gap:5px;min-width:190px}
+label{font-size:12px;font-weight:700;color:#526477}
+select,button{padding:9px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;font:inherit}
+button{background:#1d5e9d;color:white;border:0;font-weight:650;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}
+.status{padding:11px 13px;border-radius:8px;background:#edf5ff;margin-top:12px;white-space:pre-wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.metric{padding:12px;border:1px solid #dce5ee;border-radius:9px;background:#fbfdff}
+.metric b{display:block;font-size:24px;color:#183b64}.metric span{font-size:12px;color:#64748b}
+.pill{display:inline-block;padding:3px 8px;border-radius:999px;font-size:12px;font-weight:700}
+.ok{background:#e8f7ed;color:#17633a}.warn{background:#fff1d6;color:#805000}.bad{background:#fde8e7;color:#9b1c1c}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top}
+th{background:#f1f5f9;color:#334155}.tablewrap{overflow:auto}
+.issue{padding:10px 12px;border-radius:8px;margin:7px 0;background:#fff5e8;border-left:4px solid #d99a32}
+.issue.error{background:#fff0ee;border-left-color:#c9473a}.issue.success{background:#effaf2;border-left-color:#3a9a60}
+.hidden{display:none}.muted{color:#64748b}
+@media(max-width:600px){body{padding:9px}.card{padding:13px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<section class="card">
+<h1>Préparation du moteur d’attribution PEAC</h1>
+<p>Cette première étape contrôle les données et les références avant toute simulation. Elle ne modifie aucune table et ne crée aucun scénario.</p>
+<p class="sub">Tables vérifiées : Table_ecoles, Voeux_initiaux, Table_parcours, Configuration_attribution et Regles_speciales_attribution.</p>
+<div class="row">
+<div class="field"><label for="year">Année scolaire</label><select id="year"><option value="">Chargement…</option></select></div>
+<button id="refresh">Actualiser les données</button>
+</div>
+<div id="status" class="status">Connexion à Grist…</div>
+</section>
+<section id="overview" class="card hidden"><h2>Vue d’ensemble</h2><div id="metrics" class="grid"></div></section>
+<section id="checks" class="card hidden"><h2>Contrôles de cohérence</h2><div id="issues"></div></section>
+<section id="details" class="card hidden"><h2>Détail des données de l’année sélectionnée</h2><div id="detailTable" class="tablewrap"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const TABLES=['Table_ecoles','Voeux_initiaux','Table_parcours','Configuration_attribution','Regles_speciales_attribution'];
+let data={},years=[],currentYear='';
+function clean(v){return String(v??'').trim()}
+function norm(v){return clean(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'')}
+function list(v){if(Array.isArray(v)&&v[0]==='L')return v.slice(1).map(clean).filter(Boolean);if(Array.isArray(v))return v.map(clean).filter(Boolean);return v===null||v===undefined||v===''?[]:[clean(v)]}
+function num(v){const n=Number(v);return Number.isFinite(n)?n:0}
+function rows(t){const d=data[t]||{},ids=d.id||[];return ids.map((id,i)=>{const r={_id:id};Object.keys(d).forEach(k=>{if(k!=='id')r[k]=Array.isArray(d[k])?d[k][i]:d[k]});return r})}
+function value(r,k){return r&&r[k]!==undefined?r[k]:null}
+function yearOf(r){return clean(r?.AnneeScolaire)}
+function addIssue(arr,level,title,detail){arr.push({level,title,detail})}
+function parseCode(v){const m=clean(v).match(/^\s*(\d+)/);return m?Number(m[1]):null}
+function cycle(r){return clean(r?.Cycle).toUpperCase()}
+function levels(r){return list(r?.Niveau).map(x=>x.toUpperCase())}
+function setStatus(s,bad=false){$('status').textContent=s;$('status').className='status'+(bad?' bad':'')}
+async function loadAll(){
+ setStatus('Lecture des cinq tables Grist…');
+ const result=await Promise.all(TABLES.map(t=>grist.docApi.fetchTable(t)));
+ data={};TABLES.forEach((t,i)=>data[t]=result[i]);
+ const allConfigs=rows('Configuration_attribution');
+ years=[...new Set(allConfigs.map(yearOf).filter(Boolean))].sort((a,b)=>b.localeCompare(a,'fr'));
+ const select=$('year');select.innerHTML='';
+ years.forEach(y=>{const op=document.createElement('option');op.value=y;op.textContent=y;select.append(op)});
+ const active=allConfigs.filter(r=>r.Actif===true||r.Actif===1||clean(r.Actif).toLowerCase()==='true');
+ currentYear=active.length===1?yearOf(active[0]):(years[0]||'');
+ select.value=currentYear;
+ if(!years.length){setStatus('Aucune année trouvée dans Configuration_attribution. Ajoute au moins une ligne de configuration.',true);return}
+ if(active.length!==1){setStatus('Données chargées. Attention : '+active.length+' ligne(s) Configuration_attribution sont marquées Actif. Sélectionne une année pour examiner les données.',true)}
+ else setStatus('Données chargées. Année active détectée : '+currentYear+'.');
+ select.onchange=()=>{currentYear=select.value;analyze()};
+ analyze();
+}
+function analyze(){
+ const y=$('year').value;if(!y)return;currentYear=y;
+ const classes=rows('Table_ecoles').filter(r=>yearOf(r)===y);
+ const wishes=rows('Voeux_initiaux').filter(r=>yearOf(r)===y);
+ const parcours=rows('Table_parcours').filter(r=>yearOf(r)===y);
+ const configs=rows('Configuration_attribution').filter(r=>yearOf(r)===y);
+ const rules=rows('Regles_speciales_attribution').filter(r=>yearOf(r)===y&&(r.Active===true||r.Active===1||clean(r.Active).toLowerCase()==='true'));
+ const issues=[];
+ if(configs.length!==1)addIssue(issues,'error','Configuration annuelle','Il faut exactement une ligne dans Configuration_attribution pour '+y+' ; '+configs.length+' trouvée(s).');
+ else if(num(configs[0].BudgetMax)<=0)addIssue(issues,'error','Budget maximal','BudgetMax doit être renseigné et supérieur à zéro.');
+ if(!classes.length)addIssue(issues,'error','Structure des classes','Aucune classe trouvée dans Table_ecoles pour '+y+'.');
+ if(!wishes.length)addIssue(issues,'error','Vœux initiaux','Aucune fiche trouvée dans Voeux_initiaux pour '+y+'.');
+ if(!parcours.length)addIssue(issues,'error','Catalogue des parcours','Aucun parcours trouvé dans Table_parcours pour '+y+'.');
+ const classById=new Map(classes.map(c=>[String(c._id),c]));
+ const refSeen=new Map();
+ classes.forEach(c=>{
+  const ref=clean(c.RefClasse);
+  if(!ref)addIssue(issues,'error','RefClasse manquant','Une classe de '+clean(c.Ecole)+' ('+clean(c.Niveau)+') ne possède pas de RefClasse.');
+  else if(refSeen.has(ref))addIssue(issues,'error','RefClasse en double','L’identifiant '+ref+' est présent plusieurs fois dans Table_ecoles.');
+  else refSeen.set(ref,c);
+  if(!clean(c.Ecole))addIssue(issues,'error','École manquante','Une classe ne possède pas de valeur Ecole.');
+  if(!cycle(c))addIssue(issues,'error','Cycle manquant','La classe '+ref+' ne possède pas de cycle.');
+  if(!levels(c).length)addIssue(issues,'error','Niveau manquant','La classe '+ref+' ne possède pas de niveau.');
+  if(num(c.EffectifsClasse)<=0)addIssue(issues,'warn','Effectif à vérifier','EffectifsClasse est vide ou nul pour '+ref+'.');
+  const code=num(c.CodeParcours);if(code!==0)addIssue(issues,'error','Classe déjà attribuée','La classe '+ref+' possède déjà CodeParcours='+code+' dans Table_ecoles. Il faut une structure vierge pour simuler.');
+ });
+ const wishByClass=new Map();
+ wishes.forEach(w=>{
+  const refId=w.RefClasse;
+  if(refId===null||refId===undefined||refId===''){addIssue(issues,'error','Vœu sans RefClasse','La fiche de '+clean(w.PrenomEnseignant)+' '+clean(w.NomEnseignant)+' ('+clean(w.Ecole)+') n’est pas rattachée à une classe.');return}
+  const cls=classById.get(String(refId));
+  if(!cls){addIssue(issues,'error','Référence de classe invalide','Une fiche de vœux référence une ligne qui n’est pas présente dans Table_ecoles pour '+y+'.');return}
+  if(wishByClass.has(String(refId)))addIssue(issues,'error','Plusieurs fiches pour une classe','La classe '+clean(cls.RefClasse)+' possède plusieurs fiches de vœux.');
+  wishByClass.set(String(refId),w);
+  if(norm(w.Ecole)!==norm(cls.Ecole)||cycle(w)!==cycle(cls)||levels(w).slice().sort().join('|')!==levels(cls).slice().sort().join('|'))addIssue(issues,'warn','Informations à rapprocher','École, cycle ou niveaux de la fiche de '+clean(w.PrenomEnseignant)+' '+clean(w.NomEnseignant)+' ne correspondent pas exactement à la classe '+clean(cls.RefClasse)+'.');
+ });
+ const parcoursByCode=new Map();
+ parcours.forEach(p=>{
+  const code=num(p.CodeParcours);
+  if(!code)addIssue(issues,'error','CodeParcours invalide','Un parcours ne possède pas de CodeParcours numérique.');
+  else if(parcoursByCode.has(code))addIssue(issues,'error','CodeParcours en double','Le code '+code+' apparaît plusieurs fois pour '+y+'.');
+  else parcoursByCode.set(code,p);
+  const rank=clean(p.RangPriorite);
+  if(!['Rang 1','Rang 2','Rang 3','SUPPRIME'].includes(rank))addIssue(issues,'warn','Rang de priorité inhabituel','Le parcours '+code+' a le rang « '+rank+' ».');
+  if(rank!=='SUPPRIME'&&num(p.NbMax)<=0)addIssue(issues,'warn','Capacité à vérifier','NbMax est vide ou nul pour le parcours '+code+'.');
+  if(rank!=='SUPPRIME'&&num(p.CoutUnitaire)<0)addIssue(issues,'error','Coût invalide','CoutUnitaire est négatif pour le parcours '+code+'.');
+ });
+ wishes.forEach(w=>{
+  for(let n=1;n<=6;n++){
+   const raw=clean(w['Voeu'+n]);if(!raw)continue;
+   const code=parseCode(raw);
+   if(code===null)addIssue(issues,'warn','Vœu non interprétable','Voeu'+n+' de '+clean(w.PrenomEnseignant)+' '+clean(w.NomEnseignant)+' ne commence pas par un code numérique : « '+raw+' ».');
+   else if(!parcoursByCode.has(code))addIssue(issues,'warn','Code de vœu absent du catalogue','Le code '+code+' (Voeu'+n+') n’existe pas dans Table_parcours pour '+y+'.');
+  }
+ });
+ rules.forEach(r=>{
+  const type=clean(r.TypeRegle);
+  if(!['IMPOSEE','REGROUPEMENT','RESERVATION','EXCLUSION'].includes(type))addIssue(issues,'error','Type de règle inconnu','TypeRegle « '+type+' » n’est pas reconnu.');
+  if(type==='IMPOSEE'&&!r.RefClasse)addIssue(issues,'error','Règle imposée incomplète','Une règle IMPOSEE doit désigner une RefClasse.');
+  if(type==='IMPOSEE'&&!r.Parcours&&!num(r.CodeParcours))addIssue(issues,'error','Règle imposée incomplète','Une règle IMPOSEE doit désigner un Parcours ou un CodeParcours.');
+  if(['REGROUPEMENT','RESERVATION'].includes(type)&&!r.Parcours&&!num(r.CodeParcours))addIssue(issues,'error','Règle spéciale incomplète','La règle '+type+' doit désigner un parcours.');
+ });
+ const errors=issues.filter(x=>x.level==='error').length,warns=issues.filter(x=>x.level==='warn').length;
+ const ready=errors===0&&classes.length>0&&parcours.length>0;
+ $('overview').classList.remove('hidden');$('checks').classList.remove('hidden');$('details').classList.remove('hidden');
+ $('metrics').innerHTML=[
+  ['Classes',classes.length],['Fiches de vœux',wishes.length],['Parcours au catalogue',parcours.length],['Parcours actifs',parcours.filter(p=>clean(p.RangPriorite)!=='SUPPRIME').length],['Règles spéciales actives',rules.length],['Budget maximal',configs.length===1?num(configs[0].BudgetMax).toLocaleString('fr-FR')+' €':'—']
+ ].map(x=>'<div class="metric"><b>'+x[1]+'</b><span>'+x[0]+'</span></div>').join('');
+ $('issues').innerHTML=issues.length?issues.map(x=>'<div class="issue '+(x.level==='error'?'error':'')+'"><b>'+(x.level==='error'?'Erreur':'À vérifier')+' — '+x.title+'</b><div>'+x.detail+'</div></div>').join(''):'<div class="issue success"><b>Aucune anomalie détectée dans les contrôles de base.</b><div>Les tables sont prêtes pour l’étape de simulation, sous réserve de la validation des règles métier.</div></div>';
+ $('detailTable').innerHTML='<table><thead><tr><th>Table</th><th>Année</th><th>Nombre de lignes</th><th>État</th></tr></thead><tbody>'+
+ [['Table_ecoles',classes.length],['Voeux_initiaux',wishes.length],['Table_parcours',parcours.length],['Configuration_attribution',configs.length],['Regles_speciales_attribution',rules.length]].map(x=>'<tr><td>'+x[0]+'</td><td>'+y+'</td><td>'+x[1]+'</td><td>'+(x[1]?'Présent':'Vide')+'</td></tr>').join('')+
+ '</tbody></table><p class="foot">Les règles inactives ne sont pas incluses dans le décompte. Les parcours marqués SUPPRIME sont visibles dans le catalogue mais exclus du décompte des parcours actifs.</p>';
+ setStatus('Analyse de '+y+' terminée : '+classes.length+' classes, '+wishes.length+' fiches de vœux, '+parcours.length+' parcours. '+errors+' erreur(s), '+warns+' point(s) à vérifier.',errors>0);
+}
+$('refresh').onclick=()=>loadAll().catch(e=>setStatus('Erreur Grist : '+(e.message||e),true));
+grist.ready({requiredAccess:'full'});loadAll().catch(e=>setStatus('Erreur de lecture des tables : '+(e.message||e)+'. Vérifie les noms exacts des tables et les droits du widget.',true));
+</script>
+</body></html>

@@ -85,7 +85,10 @@ function analyze(){
  const parcours=rows('Table_parcours').filter(r=>yearOf(r)===y);
  const configs=rows('Configuration_attribution').filter(r=>yearOf(r)===y);
  const rules=rows('Regles_speciales_attribution').filter(r=>yearOf(r)===y&&(r.Active===true||r.Active===1||clean(r.Active).toLowerCase()==='true'));
+ const allActiveConfigs=rows('Configuration_attribution').filter(r=>r.Actif===true||r.Actif===1||clean(r.Actif).toLowerCase()==='true');
  const issues=[];
+ if(allActiveConfigs.length!==1)addIssue(issues,'error','Année active','Une seule ligne de Configuration_attribution doit être marquée Actif. Il y en a actuellement '+allActiveConfigs.length+'.');
+ else if(yearOf(allActiveConfigs[0])!==y)addIssue(issues,'warn','Année sélectionnée inactive','L’année '+y+' n’est pas celle marquée Actif dans Configuration_attribution.');
  if(configs.length!==1)addIssue(issues,'error','Configuration annuelle','Il faut exactement une ligne dans Configuration_attribution pour '+y+' ; '+configs.length+' trouvée(s).');
  else if(num(configs[0].BudgetMax)<=0)addIssue(issues,'error','Budget maximal','BudgetMax doit être renseigné et supérieur à zéro.');
  if(!classes.length)addIssue(issues,'error','Structure des classes','Aucune classe trouvée dans Table_ecoles pour '+y+'.');
@@ -139,6 +142,8 @@ function analyze(){
   if(type==='IMPOSEE'&&!r.RefClasse)addIssue(issues,'error','Règle imposée incomplète','Une règle IMPOSEE doit désigner une RefClasse.');
   if(type==='IMPOSEE'&&!r.Parcours&&!num(r.CodeParcours))addIssue(issues,'error','Règle imposée incomplète','Une règle IMPOSEE doit désigner un Parcours ou un CodeParcours.');
   if(['REGROUPEMENT','RESERVATION'].includes(type)&&!r.Parcours&&!num(r.CodeParcours))addIssue(issues,'error','Règle spéciale incomplète','La règle '+type+' doit désigner un parcours.');
+  if(r.RefClasse&&!classById.has(String(r.RefClasse)))addIssue(issues,'error','Référence de règle invalide','Une règle spéciale pointe vers une classe qui n’appartient pas à Table_ecoles pour '+y+'.');
+  if(r.Parcours&&!parcours.some(p=>String(p._id)===String(r.Parcours)))addIssue(issues,'error','Référence de parcours invalide','Une règle spéciale pointe vers un parcours qui n’appartient pas à Table_parcours pour '+y+'.');
  });
  const errors=issues.filter(x=>x.level==='error').length,warns=issues.filter(x=>x.level==='warn').length;
  const ready=errors===0&&classes.length>0&&parcours.length>0;

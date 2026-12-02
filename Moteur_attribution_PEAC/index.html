@@ -80,6 +80,7 @@ button.danger{background:#a83232}
 <h2>Règles enregistrées pour cette année</h2>
 <div id="rulesList"><p class="muted">Chargement…</p></div>
 </section>
+<section id="ruleValidation" class="card hidden"><h2>Validation des règles métier</h2><p class="sub">Contrôle des règles actives : références, paramètres obligatoires, compatibilité des niveaux et cohérence des regroupements.</p><div id="ruleValidationResults"></div></section>
 <section id="checks" class="card hidden"><h2>Contrôles de cohérence</h2><div id="issues"></div></section>
 <section id="details" class="card hidden"><h2>Détail des données de l’année sélectionnée</h2><div id="detailTable" class="tablewrap"></div></section>
 </main>
@@ -195,6 +196,81 @@ function analyze(){
   if(r.RefClasse&&!classById.has(String(r.RefClasse)))addIssue(issues,'error','Référence de règle invalide','Une règle spéciale pointe vers une classe qui n’appartient pas à Table_ecoles pour '+y+'.');
   if(r.Parcours&&!parcours.some(p=>String(p._id)===String(r.Parcours)))addIssue(issues,'error','Référence de parcours invalide','Une règle spéciale pointe vers un parcours qui n’appartient pas à Table_parcours pour '+y+'.');
  });
+ // Contrôles métier approfondis des règles actives
+ const ruleKeys=new Set();
+ const parcoursById=new Map(parcours.map(p=>[String(p._id),p]));
+ const getRuleParcours=r=>r.Parcours?parcoursById.get(String(r.Parcours)):parcoursByCode.get(num(r.CodeParcours));
+ const getRuleClass=r=>r.RefClasse?classById.get(String(r.RefClasse)):null;
+ const ruleErrors=[];
+ const ruleWarnings=[];
+ const ruleMessage=(level,title,detail)=>{const target=level==='error'?ruleErrors:ruleWarnings;target.push({level,title,detail});addIssue(issues,level,title,detail)};
+ rules.forEach(r=>{
+  const type=clean(r.TypeRegle),p=getRuleParcours(r),cl=getRuleClass(r);
+  const code=p?num(p.CodeParcours):num(r.CodeParcours);
+  const key=type+'|'+code+'|'+String(r.RefClasse||'')+'|'+String(r.Ecole||'');
+  if(ruleKeys.has(key))ruleMessage('error','Règle en double','Plusieurs règles actives semblent définir la même contrainte pour le parcours '+code+'.');
+  ruleKeys.add(key);
+  if(['IMPOSEE','REGROUPEMENT','RESERVATION','EXCLUSION'].includes(type)&&!p)
+   ruleMessage('error','Parcours introuvable','La règle '+type+' fait référence à un parcours absent ou invalide pour '+y+'.');
+  if(type==='IMPOSEE'&&cl&&p){
+   if(cycle(cl)!==cycle(p))ruleMessage('error','Règle imposée incompatible','Le parcours '+code+' est de cycle '+cycle(p)+', alors que la classe '+clean(cl.RefClasse)+' est de cycle '+cycle(cl)+'.');
+   const classLevels=levels(cl),catalogLevels=levels(p);
+   if(catalogLevels.length&&!classLevels.some(v=>catalogLevels.includes(v)))ruleMessage('error','Niveau incompatible avec le parcours imposé','Aucun niveau de la classe '+clean(cl.RefClasse)+' ne figure dans les niveaux proposés par le parcours '+code+'.');
+  }
+  if(type==='REGROUPEMENT'&&p){
+   const cap=num(p.NbMax),raw=clean(r.RepartitionsAutorisees);
+   const profiles=raw.split(';').map(x=>x.trim()).filter(Boolean);
+   if(cap<=0)ruleMessage('error','Capacité de regroupement invalide','Le parcours '+code+' ne possède pas de capacité NbMax positive.');
+   if(!profiles.length)ruleMessage('error','Profils de regroupement absents','Aucune répartition autorisée n’est enregistrée pour le parcours '+code+'.');
+   const seenProfiles=new Set();
+   profiles.forEach(profile=>{
+    const bits=profile.split('+').map(x=>x.trim());
+    const nums=bits.map(Number);
+    if(!bits.length||nums.some(n=>!Number.isInteger(n)||n<1)||nums.some((n,i)=>i>0&&nums[i-1]<n)){
+     ruleMessage('error','Profil de regroupement mal formé','Le profil « '+profile+' » du parcours '+code+' doit être une suite de nombres entiers positifs décroissants, par exemple 3+1.');
+    }else if(nums.reduce((a,b)=>a+b,0)!==cap){
+     ruleMessage('error','Profil incompatible avec la capacité','Le profil « '+profile+' » totalise '+nums.reduce((a,b)=>a+b,0)+' classes, alors que NbMax vaut '+cap+' pour le parcours '+code+'.');
+    }
+    if(seenProfiles.has(profile))ruleMessage('error','Profil de regroupement en double','Le profil « '+profile+' » est enregistré plusieurs fois pour le parcours '+code+'.');
+    seenProfiles.add(profile);
+   });
+   const maxSchools=Math.max(0,...profiles.map(v=>v.split('+').length));
+   if(num(r.NbMaxClasses)!==cap)ruleMessage('warn','Capacité mémorisée différente','NbMaxClasses de la règle ('+num(r.NbMaxClasses)+') diffère de Table_parcours.NbMax ('+cap+').');
+   if(num(r.NbMaxEcoles)!==maxSchools)ruleMessage('warn','Nombre maximal d’écoles à actualiser','NbMaxEcoles ('+num(r.NbMaxEcoles)+') ne correspond pas au profil le plus dispersé sélectionné ('+maxSchools+').');
+  }
+  if(type==='RESERVATION'&&p){
+   const reserved=list(r.NiveauxAutorises).map(x=>x.toUpperCase()),catalog=levels(p);
+   if(!reserved.length)ruleMessage('error','Niveaux de réservation absents','La réservation du parcours '+code+' ne désigne aucun niveau.');
+   else if(catalog.length&&!reserved.some(v=>catalog.includes(v)))ruleMessage('error','Réservation incompatible avec le catalogue','Aucun des niveaux réservés ('+reserved.join(', ')+') n’est proposé par le parcours '+code+'.');
+   if(clean(r.NiveauxAutorises)==='L')ruleMessage('error','Liste de niveaux vide','La règle de réservation du parcours '+code+' ne contient que le marqueur technique de Grist.');
+  }
+  if(type==='EXCLUSION'){
+   const scopeCount=[!!r.RefClasse,!!r.Ecole,list(r.NiveauxAutorises).length>0].filter(Boolean).length;
+   if(scopeCount!==1)ruleMessage('error','Portée d’exclusion ambiguë','Une exclusion doit cibler exactement une classe, une école ou un ensemble de niveaux.');
+   if(r.Ecole&&!rows('Table_ecoles').some(x=>String(x._id)===String(r.Ecole)&&yearOf(x)===y))
+    ruleMessage('error','École de la règle introuvable','La référence Ecole de la règle d’exclusion ne correspond à aucune classe de '+y+'.');
+   if(r.RefClasse&&!cl)ruleMessage('error','Classe exclue introuvable','La classe ciblée par la règle d’exclusion n’appartient pas à '+y+'.');
+   if(!r.RefClasse&&!r.Ecole&&!list(r.NiveauxAutorises).length)
+    ruleMessage('error','Portée d’exclusion manquante','Précise une classe, une école ou des niveaux pour cette exclusion.');
+  }
+ });
+ // Contradictions directes : une classe imposée à un parcours qui lui est interdit.
+ rules.filter(r=>clean(r.TypeRegle)==='IMPOSEE').forEach(r=>{
+  const cl=getRuleClass(r),p=getRuleParcours(r);if(!cl||!p)return;
+  const code=num(p.CodeParcours);
+  const conflict=rules.find(x=>{
+   if(clean(x.TypeRegle)!=='EXCLUSION'||num(getRuleParcours(x)?.CodeParcours||x.CodeParcours)!==code)return false;
+   if(x.RefClasse&&String(x.RefClasse)===String(r.RefClasse))return true;
+   if(x.Ecole&&norm(schoolNameFromRef(x.Ecole))===norm(cl.Ecole))return true;
+   const exLevels=list(x.NiveauxAutorises).map(v=>v.toUpperCase());
+   return !x.RefClasse&&!x.Ecole&&exLevels.length>0&&levels(cl).some(v=>exLevels.includes(v));
+  });
+  if(conflict)ruleMessage('error','Contradiction entre règle imposée et exclusion','La classe '+clean(cl.RefClasse)+' est imposée au parcours '+code+', mais une règle EXCLUSION active l’interdit pour cette classe, son école ou son niveau.');
+ });
+ $('ruleValidation').classList.remove('hidden');
+ $('ruleValidationResults').innerHTML=ruleErrors.length||ruleWarnings.length?
+  ruleErrors.concat(ruleWarnings).map(x=>'<div class="issue '+(x.level==='error'?'error':'')+'"><b>'+(x.level==='error'?'Erreur bloquante':'À vérifier')+' — '+esc(x.title)+'</b><div>'+esc(x.detail)+'</div></div>').join(''):
+  '<div class="issue success"><b>Les règles actives sont cohérentes.</b><div>'+rules.length+' règle(s) active(s) contrôlée(s). Aucune contradiction ou anomalie de paramétrage détectée.</div></div>';
  const errors=issues.filter(x=>x.level==='error').length,warns=issues.filter(x=>x.level==='warn').length;
  const ready=errors===0&&classes.length>0&&parcours.length>0;
  $('overview').classList.remove('hidden');$('checks').classList.remove('hidden');$('details').classList.remove('hidden');

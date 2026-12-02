@@ -26,6 +26,22 @@ th{background:#f1f5f9;color:#334155}.tablewrap{overflow:auto}
 .issue{padding:10px 12px;border-radius:8px;margin:7px 0;background:#fff5e8;border-left:4px solid #d99a32}
 .issue.error{background:#fff0ee;border-left-color:#c9473a}.issue.success{background:#effaf2;border-left-color:#3a9a60}
 .hidden{display:none}.muted{color:#64748b}
+.rule-layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:12px}
+.rule-field{display:flex;flex-direction:column;gap:6px}
+.rule-field select,.rule-field input,.rule-field textarea{width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;background:#fff}
+.rule-help{font-size:12px;color:#64748b;line-height:1.45}
+.rule-options{display:flex;flex-wrap:wrap;gap:8px}
+.rule-option{display:flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid #dbe3ec;border-radius:8px;background:#fbfdff;font-size:13px}
+.rule-option input{width:auto}
+.rule-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+button.secondary{background:#e8eef5;color:#24415f}
+button.danger{background:#a83232}
+.rule-item{border:1px solid #dbe3ec;border-radius:9px;padding:12px;margin:9px 0}
+.rule-item-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.rule-item p{margin:6px 0;font-size:13px}
+.rule-tag{display:inline-block;padding:3px 8px;border-radius:99px;background:#edf3f9;color:#315475;font-size:11px;font-weight:700}
+.rule-inactive{opacity:.65;background:#f8fafc}
+
 @media(max-width:600px){body{padding:9px}.card{padding:13px}}
 </style>
 </head>
@@ -42,6 +58,28 @@ th{background:#f1f5f9;color:#334155}.tablewrap{overflow:auto}
 <div id="status" class="status">Connexion à Grist…</div>
 </section>
 <section id="overview" class="card hidden"><h2>Vue d’ensemble</h2><div id="metrics" class="grid"></div></section>
+
+<section id="ruleConfig" class="card hidden">
+<h2>Configuration des règles d’attribution</h2>
+<p class="sub">Crée et gère ici les règles de l’année sélectionnée. Les références aux classes et aux parcours sont enregistrées directement dans Grist.</p>
+<div class="rule-layout">
+ <div class="rule-field"><label for="ruleType">Type de règle</label><select id="ruleType"><option value="IMPOSEE">IMPOSÉE</option><option value="REGROUPEMENT">REGROUPEMENT</option><option value="RESERVATION">RÉSERVATION</option><option value="EXCLUSION">EXCLUSION</option></select></div>
+ <div class="rule-field" id="ruleParcoursField"><label for="ruleParcours">Parcours concerné</label><select id="ruleParcours"><option value="">Choisir un parcours…</option></select></div>
+ <div class="rule-field hidden" id="ruleClasseField"><label for="ruleClasse">Classe concernée</label><select id="ruleClasse"><option value="">Choisir une classe…</option></select></div>
+ <div class="rule-field hidden" id="ruleEcoleField"><label for="ruleEcole">École concernée</label><select id="ruleEcole"><option value="">Choisir une école…</option></select><div class="rule-help">La référence Grist pointe vers une classe représentative de l’école ; le moteur utilisera le nom de l’école pour appliquer la règle à toutes ses classes.</div></div>
+ <div class="rule-field hidden" id="ruleScopeField"><label for="ruleScope">Portée de l’exclusion</label><select id="ruleScope"><option value="classe">Une classe</option><option value="ecole">Une école entière</option><option value="niveaux">Un ou plusieurs niveaux</option></select></div>
+</div>
+<div id="ruleLevelsField" class="rule-field hidden" style="margin-top:13px"><label>Niveaux concernés / autorisés</label><div id="ruleLevels" class="rule-options"></div></div>
+<div id="ruleRepartitionsField" class="rule-field hidden" style="margin-top:13px"><label>Répartitions autorisées entre les écoles</label><div id="ruleRepartitions" class="rule-options"></div><div class="rule-help">Les profils sont calculés à partir de la capacité NbMax du parcours. Exemple pour 4 classes : 4, 3+1, 2+2, 2+1+1 et 1+1+1+1. Coche uniquement les répartitions acceptées.</div></div>
+<div class="rule-layout" style="margin-top:13px">
+ <div class="rule-field"><label for="ruleMotif">Motif / commentaire (facultatif)</label><input id="ruleMotif" type="text" placeholder="Précision sur cette règle"></div>
+ <div class="rule-field"><label>État</label><label class="rule-option"><input id="ruleActive" type="checkbox" checked> Règle active</label></div>
+</div>
+<div class="rule-actions"><button id="saveRule">Enregistrer la règle</button><button id="cancelRule" class="secondary hidden">Annuler la modification</button><span id="ruleFormStatus" class="rule-help"></span></div>
+<div class="divider" style="height:1px;background:#e2e8f0;margin:18px 0"></div>
+<h2>Règles enregistrées pour cette année</h2>
+<div id="rulesList"><p class="muted">Chargement…</p></div>
+</section>
 <section id="checks" class="card hidden"><h2>Contrôles de cohérence</h2><div id="issues"></div></section>
 <section id="details" class="card hidden"><h2>Détail des données de l’année sélectionnée</h2><div id="detailTable" class="tablewrap"></div></section>
 </main>
@@ -168,7 +206,150 @@ function analyze(){
  [['Table_ecoles',classes.length],['Voeux_initiaux',wishes.length],['Table_parcours',parcours.length],['Configuration_attribution',configs.length],['Regles_speciales_attribution',rules.length]].map(x=>'<tr><td>'+x[0]+'</td><td>'+y+'</td><td>'+x[1]+'</td><td>'+(x[1]?'Présent':'Vide')+'</td></tr>').join('')+
  '</tbody></table><p class="foot">Les règles inactives ne sont pas incluses dans le décompte. Les parcours marqués SUPPRIME sont visibles dans le catalogue mais exclus du décompte des parcours actifs.</p>';
  setStatus('Analyse de '+y+' terminée : '+classes.length+' classes, '+wishes.length+' fiches de vœux, '+parcours.length+' parcours. '+errors+' erreur(s), '+warns+' point(s) à vérifier.',errors>0);
+ renderRuleConfig();
 }
+
+let editingRuleId=null;
+const LEVEL_VALUES=['TPS','PS','MS','GS','CP','CE1','CE2','CM1','CM2','ULIS','UEEA','UPE2A'];
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function schoolNameFromRef(ref){const c=rows('Table_ecoles').find(x=>String(x._id)===String(ref));return c?clean(c.Ecole):''}
+function partitions(n,min=1){
+ const out=[];
+ function rec(rem,max,parts){if(rem===0){out.push(parts.join('+'));return}for(let k=Math.min(max,rem);k>=min;k--)rec(rem-k,k,[...parts,k])}
+ if(n>0&&n<=16)rec(n,n,[]);
+ return out;
+}
+function setSelectOptions(id,items,placeholder){
+ const el=$(id),old=el.value;el.innerHTML='<option value="">'+esc(placeholder)+'</option>'+items.map(x=>'<option value="'+esc(x.value)+'">'+esc(x.label)+'</option>').join('');
+ if(items.some(x=>String(x.value)===String(old)))el.value=old;
+}
+function renderRuleSelectors(){
+ const y=$('year').value;
+ const cls=rows('Table_ecoles').filter(r=>yearOf(r)===y);
+ const ps=rows('Table_parcours').filter(r=>yearOf(r)===y&&clean(r.RangPriorite)!=='SUPPRIME').sort((a,b)=>num(a.CodeParcours)-num(b.CodeParcours));
+ const schools=[...new Map(cls.filter(c=>clean(c.Ecole)).map(c=>[norm(c.Ecole),c])).values()].sort((a,b)=>clean(a.Ecole).localeCompare(clean(b.Ecole),'fr'));
+ setSelectOptions('ruleParcours',ps.map(p=>({value:p._id,label:num(p.CodeParcours)+' — '+clean(p.NomParcours)+' ('+clean(p.Cycle)+', capacité '+(num(p.NbMax)||'?')+')'})),'Choisir un parcours…');
+ setSelectOptions('ruleClasse',cls.map(c=>({value:c._id,label:clean(c.RefClasse)+' — '+clean(c.Ecole)+' — '+clean(c.Niveau)})).sort((a,b)=>a.label.localeCompare(b.label,'fr')),'Choisir une classe…');
+ setSelectOptions('ruleEcole',schools.map(c=>({value:c._id,label:clean(c.Ecole)})),'Choisir une école…');
+ $('ruleLevels').innerHTML=LEVEL_VALUES.map(v=>'<label class="rule-option"><input type="checkbox" value="'+v+'" class="rule-level-check"> '+v+'</label>').join('');
+ renderRepartitionOptions();
+}
+function renderRepartitionOptions(selected=[]){
+ const p=rows('Table_parcours').find(x=>String(x._id)===$('ruleParcours').value);
+ const capacity=p?num(p.NbMax):0;
+ const host=$('ruleRepartitions');
+ if(!capacity){host.innerHTML='<span class="rule-help">Choisis un parcours ayant une capacité NbMax renseignée pour afficher les répartitions possibles.</span>';return}
+ host.innerHTML=partitions(capacity).map(v=>'<label class="rule-option"><input type="checkbox" class="rule-part-check" value="'+v+'" '+(selected.includes(v)?'checked':'')+'> '+v+' classe(s) répartie(s) sur '+v.split('+').length+' école(s)</label>').join('');
+}
+function showRuleFields(){
+ const type=$('ruleType').value,scope=$('ruleScope').value;
+ $('ruleParcoursField').classList.toggle('hidden',false);
+ $('ruleClasseField').classList.toggle('hidden',type!=='IMPOSEE'&&!(type==='EXCLUSION'&&scope==='classe'));
+ $('ruleScopeField').classList.toggle('hidden',type!=='EXCLUSION');
+ $('ruleEcoleField').classList.toggle('hidden',type!=='EXCLUSION'||scope!=='ecole');
+ $('ruleLevelsField').classList.toggle('hidden',!(type==='RESERVATION'||(type==='EXCLUSION'&&scope==='niveaux')));
+ $('ruleRepartitionsField').classList.toggle('hidden',type!=='REGROUPEMENT');
+ if(type==='IMPOSEE')$('ruleParcoursField').classList.remove('hidden');
+}
+function ruleSummary(r){
+ const type=clean(r.TypeRegle),p=rows('Table_parcours').find(x=>String(x._id)===String(r.Parcours));
+ const c=rows('Table_ecoles').find(x=>String(x._id)===String(r.RefClasse));
+ const school=schoolNameFromRef(r.Ecole);
+ const levelsText=list(r.NiveauxAutorises).join(', ');
+ let detail='';
+ if(type==='IMPOSEE')detail='Classe '+(c?clean(c.RefClasse)+' — '+clean(c.Ecole):'non renseignée')+' → '+(p?clean(p.NomParcours):'code '+clean(r.CodeParcours));
+ if(type==='REGROUPEMENT')detail=(p?clean(p.NomParcours):'Parcours '+clean(r.CodeParcours))+' — profils : '+(clean(r.RepartitionsAutorisees).split(';').filter(Boolean).join(' / ')||'non définis');
+ if(type==='RESERVATION')detail=(p?clean(p.NomParcours):'Parcours '+clean(r.CodeParcours))+' — niveaux : '+(levelsText||'non définis');
+ if(type==='EXCLUSION'){
+  const scope=c?'classe '+clean(c.RefClasse):school?'école '+school:levelsText?'niveaux '+levelsText:'portée non renseignée';
+  detail=(p?clean(p.NomParcours):'Parcours '+clean(r.CodeParcours))+' interdit pour '+scope;
+ }
+ return detail;
+}
+function renderRulesList(){
+ const y=$('year').value;
+ const all=rows('Regles_speciales_attribution').filter(r=>yearOf(r)===y).sort((a,b)=>String(a._id).localeCompare(String(b._id)));
+ $('rulesList').innerHTML=all.length?all.map(r=>'<div class="rule-item '+(r.Active===true||r.Active===1?'':'rule-inactive')+'"><div class="rule-item-head"><span class="rule-tag">'+esc(clean(r.TypeRegle))+'</span><span class="rule-help">'+((r.Active===true||r.Active===1)?'Active':'Inactive')+'</span></div><p><b>'+esc(ruleSummary(r))+'</b></p>'+(clean(r.Motif)?'<p class="muted">'+esc(r.Motif)+'</p>':'')+'<div class="rule-actions"><button class="secondary" data-rule-edit="'+r._id+'">Modifier</button><button class="secondary" data-rule-toggle="'+r._id+'">'+((r.Active===true||r.Active===1)?'Désactiver':'Réactiver')+'</button><button class="danger" data-rule-delete="'+r._id+'">Supprimer</button></div></div>').join(''):'<p class="muted">Aucune règle enregistrée pour '+esc(y)+'.</p>';
+}
+function renderRuleConfig(){
+ $('ruleConfig').classList.remove('hidden');
+ renderRuleSelectors();showRuleFields();renderRulesList();
+}
+function resetRuleForm(){
+ editingRuleId=null;$('ruleType').value='IMPOSEE';$('ruleParcours').value='';$('ruleClasse').value='';$('ruleEcole').value='';$('ruleScope').value='classe';$('ruleMotif').value='';$('ruleActive').checked=true;
+ document.querySelectorAll('.rule-level-check,.rule-part-check').forEach(x=>x.checked=false);
+ $('cancelRule').classList.add('hidden');$('saveRule').textContent='Enregistrer la règle';$('ruleFormStatus').textContent='';renderRepartitionOptions();showRuleFields();
+}
+function editRule(id){
+ const r=rows('Regles_speciales_attribution').find(x=>String(x._id)===String(id));if(!r)return;
+ editingRuleId=id;$('ruleType').value=clean(r.TypeRegle)||'IMPOSEE';$('ruleParcours').value=r.Parcours??'';
+ $('ruleClasse').value=r.RefClasse??'';
+ $('ruleEcole').value=r.Ecole??'';
+ $('ruleScope').value=r.RefClasse?'classe':r.Ecole?'ecole':list(r.NiveauxAutorises).length?'niveaux':'classe';
+ $('ruleMotif').value=clean(r.Motif);$('ruleActive').checked=!!(r.Active===true||r.Active===1);
+ renderRepartitionOptions(clean(r.RepartitionsAutorisees).split(';').filter(Boolean));
+ const levels=list(r.NiveauxAutorises);document.querySelectorAll('.rule-level-check').forEach(x=>x.checked=levels.includes(x.value));
+ $('cancelRule').classList.remove('hidden');$('saveRule').textContent='Enregistrer les modifications';showRuleFields();
+ $('ruleFormStatus').textContent='Modification de la règle #'+id;
+ $('ruleConfig').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function selectedLevels(){return [...document.querySelectorAll('.rule-level-check:checked')].map(x=>x.value)}
+function selectedParts(){return [...document.querySelectorAll('.rule-part-check:checked')].map(x=>x.value)}
+async function saveRule(){
+ const type=$('ruleType').value,parcours=rows('Table_parcours').find(p=>String(p._id)===$('ruleParcours').value);
+ const cls=$('ruleClasse').value,school=$('ruleEcole').value,scope=$('ruleScope').value,levels=selectedLevels(),parts=selectedParts();
+ const fail=m=>{$('ruleFormStatus').textContent=m;};
+ if(type!=='EXCLUSION'&&!parcours)return fail('Choisis un parcours.');
+ if(type==='EXCLUSION'&&!parcours)return fail('Choisis le parcours à exclure.');
+ if(type==='IMPOSEE'&&!cls)return fail('Choisis la classe concernée.');
+ if(type==='REGROUPEMENT'&&!parts.length)return fail('Coche au moins une répartition autorisée.');
+ if(type==='REGROUPEMENT'&&parts.some(v=>v.split('+').reduce((a,b)=>a+Number(b),0)!==num(parcours?.NbMax)))return fail('Les profils doivent totaliser la capacité NbMax du parcours.');
+ if(type==='RESERVATION'&&!levels.length)return fail('Choisis au moins un niveau réservé.');
+ if(type==='EXCLUSION'&&scope==='classe'&&!cls)return fail('Choisis la classe concernée.');
+ if(type==='EXCLUSION'&&scope==='ecole'&&!school)return fail('Choisis l’école concernée.');
+ if(type==='EXCLUSION'&&scope==='niveaux'&&!levels.length)return fail('Choisis au moins un niveau concerné.');
+ const schoolRow=rows('Table_ecoles').find(c=>String(c._id)===String(school));
+ const record={
+  AnneeScolaire:$('year').value,TypeRegle:type,
+  RefClasse:(type==='IMPOSEE'||(type==='EXCLUSION'&&scope==='classe'))?Number(cls)||cls:null,
+  Ecole:(type==='EXCLUSION'&&scope==='ecole')?(Number(school)||school):null,
+  Parcours:parcours?(Number(parcours._id)||parcours._id):null,
+  CodeParcours:parcours?num(parcours.CodeParcours):0,
+  NbMaxClasses:type==='REGROUPEMENT'?num(parcours.NbMax):0,
+  NbMaxEcoles:type==='REGROUPEMENT'?Math.max(...parts.map(v=>v.split('+').length)):0,
+  NiveauxAutorises:(type==='RESERVATION'||(type==='EXCLUSION'&&scope==='niveaux'))?['L',...levels]:['L'],
+  RepartitionsAutorisees:type==='REGROUPEMENT'?parts.join(';'):'',
+  Motif:$('ruleMotif').value.trim(),Active:$('ruleActive').checked
+ };
+ try{
+  $('saveRule').disabled=true;fail('Enregistrement dans Grist…');
+  const action=editingRuleId?['UpdateRecord','Regles_speciales_attribution',Number(editingRuleId)||editingRuleId,record]:['AddRecord','Regles_speciales_attribution',null,record];
+  await grist.docApi.applyUserActions([action]);
+  await loadAll();
+  resetRuleForm();$('ruleFormStatus').textContent='Règle enregistrée dans Grist.';
+ }catch(e){fail('Erreur pendant l’enregistrement : '+(e.message||e));}
+ finally{$('saveRule').disabled=false;}
+}
+async function toggleRule(id){
+ const r=rows('Regles_speciales_attribution').find(x=>String(x._id)===String(id));if(!r)return;
+ try{await grist.docApi.applyUserActions([['UpdateRecord','Regles_speciales_attribution',Number(id)||id,{Active:!(r.Active===true||r.Active===1)}]]);await loadAll();renderRulesList();}
+ catch(e){alert('Impossible de modifier la règle : '+(e.message||e))}
+}
+async function deleteRule(id){
+ if(!confirm('Supprimer définitivement cette règle ?'))return;
+ try{await grist.docApi.applyUserActions([['RemoveRecord','Regles_speciales_attribution',Number(id)||id]]);await loadAll();renderRulesList();if(String(editingRuleId)===String(id))resetRuleForm();}
+ catch(e){alert('Impossible de supprimer la règle : '+(e.message||e))}
+}
+$('ruleType').addEventListener('change',()=>{showRuleFields();});
+$('ruleScope').addEventListener('change',showRuleFields);
+$('ruleParcours').addEventListener('change',()=>renderRepartitionOptions());
+$('saveRule').addEventListener('click',saveRule);
+$('cancelRule').addEventListener('click',resetRuleForm);
+$('rulesList').addEventListener('click',e=>{
+ const edit=e.target.closest('[data-rule-edit]'),toggle=e.target.closest('[data-rule-toggle]'),del=e.target.closest('[data-rule-delete]');
+ if(edit)editRule(edit.dataset.ruleEdit);else if(toggle)toggleRule(toggle.dataset.ruleToggle);else if(del)deleteRule(del.dataset.ruleDelete);
+});
+
 $('refresh').onclick=()=>loadAll().catch(e=>setStatus('Erreur Grist : '+(e.message||e),true));
 grist.ready({requiredAccess:'full'});loadAll().catch(e=>setStatus('Erreur de lecture des tables : '+(e.message||e)+'. Vérifie les noms exacts des tables et les droits du widget.',true));
 </script>

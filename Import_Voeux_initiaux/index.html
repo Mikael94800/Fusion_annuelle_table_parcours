@@ -212,7 +212,7 @@ $('importBtn').onclick=async()=>{
  if(!rows.length){status('Aucune ligne valide à importer.',true);return}
  $('importBtn').disabled=true;status('Import dans Grist en cours : '+rows.length+' lignes…');
  try{
-  const actions=rows.map(x=>{const r={...x.record};return ['AddRecord',TARGET,null,r]});
+  const actions=rows.map(x=>{const r={...x.record,Niveau:['L',...(x.record.Niveau||[])]};return ['AddRecord',TARGET,null,r]});
   await grist.docApi.applyUserActions(actions);
   status('Import terminé : '+rows.length+' ligne(s) ajoutée(s) à Voeux_initiaux. Les doublons et les lignes en erreur ont été écartés.');
   $('previewCard').classList.add('hidden');$('mappingPanel').classList.add('hidden');$('file').value='';$('analyze').disabled=true;

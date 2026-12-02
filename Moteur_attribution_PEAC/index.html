@@ -80,13 +80,14 @@ button.danger{background:#a83232}
 <h2>Règles enregistrées pour cette année</h2>
 <div id="rulesList"><p class="muted">Chargement…</p></div>
 </section>
+<section id="outputValidation" class="card hidden"><h2>Préparation des tables de résultats</h2><p class="sub">Avant de calculer les scénarios, le widget vérifie que les deux tables destinées à recevoir les résultats sont présentes et possèdent les colonnes attendues. Aucun enregistrement n’est effectué à cette étape.</p><div id="outputValidationResults"></div></section>
 <section id="ruleValidation" class="card hidden"><h2>Validation des règles métier</h2><p class="sub">Contrôle des règles actives : références, paramètres obligatoires, compatibilité des niveaux et cohérence des regroupements.</p><div id="ruleValidationResults"></div></section>
 <section id="checks" class="card hidden"><h2>Contrôles de cohérence</h2><div id="issues"></div></section>
 <section id="details" class="card hidden"><h2>Détail des données de l’année sélectionnée</h2><div id="detailTable" class="tablewrap"></div></section>
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const TABLES=['Table_ecoles','Voeux_initiaux','Table_parcours','Configuration_attribution','Regles_speciales_attribution'];
+const TABLES=['Table_ecoles','Voeux_initiaux','Table_parcours','Configuration_attribution','Regles_speciales_attribution','Scenario_attribution','Detail_scenario_attribution'];
 let data={},years=[],currentYear='';
 function clean(v){return String(v??'').trim()}
 function norm(v){return clean(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'')}
@@ -142,6 +143,14 @@ function analyze(){
  else if(yearOf(allActiveConfigs[0])!==y)addIssue(issues,'warn','Année sélectionnée inactive','L’année '+y+' n’est pas celle marquée Actif dans Configuration_attribution.');
  if(configs.length!==1)addIssue(issues,'error','Configuration annuelle','Il faut exactement une ligne dans Configuration_attribution pour '+y+' ; '+configs.length+' trouvée(s).');
  else if(num(configs[0].BudgetMax)<=0)addIssue(issues,'error','Budget maximal','BudgetMax doit être renseigné et supérieur à zéro.');
+ if(configs.length===1){
+  for(let n=1;n<=6;n++){
+   const coef=configs[0]['CoefVoeu'+n];
+   if(coef===null||coef===undefined||coef===''||!Number.isFinite(Number(coef))||Number(coef)<0)
+    addIssue(issues,'error','Coefficient de préférence invalide','CoefVoeu'+n+' doit être un nombre positif ou nul.');
+  }
+ }
+
  if(!classes.length)addIssue(issues,'error','Structure des classes','Aucune classe trouvée dans Table_ecoles pour '+y+'.');
  if(!wishes.length)addIssue(issues,'error','Vœux initiaux','Aucune fiche trouvée dans Voeux_initiaux pour '+y+'.');
  if(!parcours.length)addIssue(issues,'error','Catalogue des parcours','Aucun parcours trouvé dans Table_parcours pour '+y+'.');
@@ -271,6 +280,22 @@ function analyze(){
  $('ruleValidationResults').innerHTML=ruleErrors.length||ruleWarnings.length?
   ruleErrors.concat(ruleWarnings).map(x=>'<div class="issue '+(x.level==='error'?'error':'')+'"><b>'+(x.level==='error'?'Erreur bloquante':'À vérifier')+' — '+esc(x.title)+'</b><div>'+esc(x.detail)+'</div></div>').join(''):
   '<div class="issue success"><b>Les règles actives sont cohérentes.</b><div>'+rules.length+' règle(s) active(s) contrôlée(s). Aucune contradiction ou anomalie de paramétrage détectée.</div></div>';
+ // Vérification des tables de destination avant d'autoriser le futur moteur.
+ const outputSpecs={
+  Scenario_attribution:['AnneeScolaire','NomScenario','DateSimulation','BudgetMax','BudgetConsomme','NbClassesAttribuees','NbVoeu1','NbVoeu2','NbVoeu3','NbVoeu4','NbVoeu5','NbVoeu6','Statut','Commentaire','Configuration','CoefVoeu1','CoefVoeu2','CoefVoeu3','CoefVoeu4','CoefVoeu5','CoefVoeu6','VersionMoteur'],
+  Detail_scenario_attribution:['Scenario','RefClasse','ParcoursAttribue','CodeParcoursAttribue','RangVoeuSatisfait','CoutAttribue','TypeAttribution','StatutAttribution','MotifAttribution','MotifNonAttribution']
+ };
+ const outputProblems=[];
+ Object.entries(outputSpecs).forEach(([table,required])=>{
+  const raw=data[table]||{};
+  const present=Object.keys(raw).filter(k=>k!=='id');
+  const missing=required.filter(k=>!present.includes(k));
+  if(missing.length)outputProblems.push({table,missing,present});
+ });
+ $('outputValidation').classList.remove('hidden');
+ $('outputValidationResults').innerHTML=outputProblems.length?
+  outputProblems.map(x=>'<div class="issue error"><b>'+esc(x.table)+' — colonnes manquantes</b><div>'+esc(x.missing.join(', '))+'</div><div class="rule-help">Colonnes actuellement détectées : '+esc(x.present.join(', ')||'aucune')+'</div></div>').join(''):
+  '<div class="issue success"><b>Les deux tables de résultats sont prêtes.</b><div>Les '+Object.values(outputSpecs).reduce((n,a)=>n+a.length,0)+' colonnes attendues ont été trouvées. Le widget n’a encore rien écrit dans ces tables.</div></div>';
  const errors=issues.filter(x=>x.level==='error').length,warns=issues.filter(x=>x.level==='warn').length;
  const ready=errors===0&&classes.length>0&&parcours.length>0;
  $('overview').classList.remove('hidden');$('checks').classList.remove('hidden');$('details').classList.remove('hidden');

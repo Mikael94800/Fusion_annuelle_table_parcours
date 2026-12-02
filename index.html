@@ -232,7 +232,7 @@ $('cancel').addEventListener('click',()=>{$('previewCard').classList.add('hidden
 $('importBtn').addEventListener('click',async()=>{
  const toAdd=mappedRows.filter(x=>x.valid&&!existingKeys.has(x.key)&&!existingYears.has(x.record.AnneeScolaire)&&!x.duplicateFile);if(!toAdd.length){setStatus('Aucune ligne à importer.');return}
  $('importBtn').disabled=true;setStatus('Import en cours : '+toAdd.length+' lignes…');
- try{const actions=toAdd.map(x=>['AddRecord',TABLE,null,x.record]);await grist.docApi.applyUserActions(actions);setStatus('Import réussi : '+toAdd.length+' ligne(s) ajoutée(s) à Table_parcours. Les années déjà présentes, doublons et lignes en erreur ont été écartés.','info');$('previewCard').classList.add('hidden');$('file').value='';$('preview').disabled=true}
+ try{const actions=toAdd.map(x=>{const record={...x.record};if(Array.isArray(record.TypeParcours))record.TypeParcours=['L',...record.TypeParcours];if(Array.isArray(record.Niveau))record.Niveau=['L',...record.Niveau];return ['AddRecord',TABLE,null,record]});await grist.docApi.applyUserActions(actions);setStatus('Import réussi : '+toAdd.length+' ligne(s) ajoutée(s) à Table_parcours. Les années déjà présentes, doublons et lignes en erreur ont été écartés.','info');$('previewCard').classList.add('hidden');$('file').value='';$('preview').disabled=true}
  catch(e){setStatus('Erreur pendant l’import Grist : '+(e.message||e),'bad');$('importBtn').disabled=false}
 });
 grist.ready({requiredAccess:'full'}); 

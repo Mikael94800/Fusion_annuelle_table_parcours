@@ -229,7 +229,7 @@ function renderRuleSelectors(){
  const ps=rows('Table_parcours').filter(r=>yearOf(r)===y&&clean(r.RangPriorite)!=='SUPPRIME').sort((a,b)=>num(a.CodeParcours)-num(b.CodeParcours));
  const schools=[...new Map(cls.filter(c=>clean(c.Ecole)).map(c=>[norm(c.Ecole),c])).values()].sort((a,b)=>clean(a.Ecole).localeCompare(clean(b.Ecole),'fr'));
  setSelectOptions('ruleParcours',ps.map(p=>({value:p._id,label:num(p.CodeParcours)+' — '+clean(p.NomParcours)+' ('+clean(p.Cycle)+', capacité '+(num(p.NbMax)||'?')+')'})),'Choisir un parcours…');
- setSelectOptions('ruleClasse',cls.map(c=>({value:c._id,label:clean(c.RefClasse)+' — '+clean(c.Ecole)+' — '+clean(c.Niveau)})).sort((a,b)=>a.label.localeCompare(b.label,'fr')),'Choisir une classe…');
+ setSelectOptions('ruleClasse',cls.map(c=>({value:c._id,label:clean(c.RefClasse)+' — '+clean(c.Ecole)+' — '+list(c.Niveau).join(', ')})).sort((a,b)=>a.label.localeCompare(b.label,'fr')),'Choisir une classe…');
  setSelectOptions('ruleEcole',schools.map(c=>({value:c._id,label:clean(c.Ecole)})),'Choisir une école…');
  $('ruleLevels').innerHTML=LEVEL_VALUES.map(v=>'<label class="rule-option"><input type="checkbox" value="'+v+'" class="rule-level-check"> '+v+'</label>').join('');
  renderRepartitionOptions();

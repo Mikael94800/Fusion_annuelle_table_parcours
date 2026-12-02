@@ -80,6 +80,14 @@ button.danger{background:#a83232}
 <h2>Règles enregistrées pour cette année</h2>
 <div id="rulesList"><p class="muted">Chargement…</p></div>
 </section>
+<section id="candidateAnalysis" class="card hidden">
+<h2>Diagnostic des possibilités d’attribution</h2>
+<p class="sub">Cette première analyse repère, pour chaque classe, les parcours qu’elle pourrait recevoir au regard des vœux, du cycle, des niveaux et des règles actives. Elle ne choisit pas encore les attributions et n’écrit rien dans Grist.</p>
+<div class="rule-actions"><button id="runCandidateAnalysis">Analyser les possibilités d’attribution</button><span id="candidateStatus" class="rule-help"></span></div>
+<div id="candidateMetrics" class="grid" style="margin-top:12px"></div>
+<div id="candidateTable" class="tablewrap" style="margin-top:14px"></div>
+<div id="candidateNotes"></div>
+</section>
 <section id="outputValidation" class="card hidden"><h2>Préparation des tables de résultats</h2><p class="sub">Avant de calculer les scénarios, le widget vérifie que les deux tables destinées à recevoir les résultats sont présentes et possèdent les colonnes attendues. Aucun enregistrement n’est effectué à cette étape.</p><div id="outputValidationResults"></div></section>
 <section id="ruleValidation" class="card hidden"><h2>Validation des règles métier</h2><p class="sub">Contrôle des règles actives : références, paramètres obligatoires, compatibilité des niveaux et cohérence des regroupements.</p><div id="ruleValidationResults"></div></section>
 <section id="checks" class="card hidden"><h2>Contrôles de cohérence</h2><div id="issues"></div></section>
@@ -129,6 +137,96 @@ async function loadAll(){
  else setStatus('Données chargées. Année active détectée : '+currentYear+'.');
  select.onchange=()=>{currentYear=select.value;analyze()};
  analyze();
+}
+function runCandidateAnalysis(){
+ const y=$('year').value;
+ const classes=rows('Table_ecoles').filter(r=>yearOf(r)===y);
+ const wishes=rows('Voeux_initiaux').filter(r=>yearOf(r)===y);
+ const parcours=rows('Table_parcours').filter(r=>yearOf(r)===y&&clean(r.RangPriorite)!=='SUPPRIME');
+ const rules=rows('Regles_speciales_attribution').filter(r=>yearOf(r)===y&&(r.Active===true||r.Active===1||clean(r.Active).toLowerCase()==='true'));
+ const config=rows('Configuration_attribution').find(r=>yearOf(r)===y);
+ const classById=new Map(classes.map(x=>[String(x._id),x]));
+ const wishByClass=new Map();
+ wishes.forEach(w=>{if(w.RefClasse!==null&&w.RefClasse!==undefined&&w.RefClasse!=='')wishByClass.set(String(w.RefClasse),w)});
+ const pByCode=new Map(parcours.map(p=>[num(p.CodeParcours),p]));
+ const pById=new Map(parcours.map(p=>[String(p._id),p]));
+ const imposedByClass=new Map();
+ rules.filter(r=>clean(r.TypeRegle)==='IMPOSEE').forEach(r=>{
+  const p=r.Parcours?pById.get(String(r.Parcours)):pByCode.get(num(r.CodeParcours));
+  if(p&&r.RefClasse!==null&&r.RefClasse!==undefined)imposedByClass.set(String(r.RefClasse),p);
+ });
+ const isExcluded=(cl,p)=>{
+  const code=num(p.CodeParcours);
+  return rules.some(r=>{
+   if(clean(r.TypeRegle)!=='EXCLUSION')return false;
+   const rp=r.Parcours?pById.get(String(r.Parcours)):pByCode.get(num(r.CodeParcours));
+   if(!rp||num(rp.CodeParcours)!==code)return false;
+   if(r.RefClasse&&String(r.RefClasse)===String(cl._id))return true;
+   if(r.Ecole&&norm(schoolNameFromRef(r.Ecole))===norm(cl.Ecole))return true;
+   const lev=list(r.NiveauxAutorises).map(x=>x.toUpperCase());
+   return !r.RefClasse&&!r.Ecole&&lev.length>0&&levels(cl).some(x=>lev.includes(x));
+  });
+ };
+ const eligible=(cl,p)=>{
+  if(cycle(cl)!==cycle(p))return false;
+  const clLevels=levels(cl),pLevels=levels(p);
+  if(pLevels.length&&!clLevels.some(x=>pLevels.includes(x)))return false;
+  const reservations=rules.filter(r=>clean(r.TypeRegle)==='RESERVATION'&&num((r.Parcours?pById.get(String(r.Parcours)):pByCode.get(num(r.CodeParcours)))?.CodeParcours)===num(p.CodeParcours));
+  if(reservations.length){
+   const allowed=reservations.flatMap(r=>list(r.NiveauxAutorises).map(x=>x.toUpperCase()));
+   if(!clLevels.some(x=>allowed.includes(x)))return false;
+  }
+  if(isExcluded(cl,p))return false;
+  return true;
+ };
+ const rankOrder={'Rang 1':1,'Rang 2':2,'Rang 3':3};
+ const candidatesByClass=new Map();
+ const rowsByParcours=parcours.map(p=>{
+  const code=num(p.CodeParcours),forcedClasses=[...imposedByClass.entries()].filter(([id,forced])=>num(forced.CodeParcours)!==code).map(([id])=>id);
+  const candidates=[];
+  classes.forEach(cl=>{
+   const id=String(cl._id),forced=imposedByClass.get(id);
+   if(forced&&num(forced.CodeParcours)!==code)return;
+   if(!eligible(cl,p))return;
+   const w=wishByClass.get(id);
+   let wishRank=null;
+   if(w){
+    for(let n=1;n<=6;n++)if(parseCode(w['Voeu'+n])===code){wishRank=n;break}
+   }
+   if(!forced&&!wishRank)return;
+   if(forced||wishRank){
+    candidates.push({cl,wishRank,forced:!!forced});
+    const arr=candidatesByClass.get(id)||[];arr.push({p,wishRank,forced:!!forced});candidatesByClass.set(id,arr);
+   }
+  });
+  const schools=new Set(candidates.map(x=>norm(x.cl.Ecole)));
+  const rankCounts=[1,2,3,4,5,6].map(n=>candidates.filter(x=>x.wishRank===n).length);
+  return {p,candidates,schools:schools.size,rankCounts,imposed:candidates.filter(x=>x.forced).length};
+ }).sort((a,b)=>(rankOrder[clean(a.p.RangPriorite)]||9)-(rankOrder[clean(b.p.RangPriorite)]||9)||num(a.p.CodeParcours)-num(b.p.CodeParcours));
+ const forcedCounts=new Map();
+ imposedByClass.forEach((p,id)=>forcedCounts.set(id,p));
+ const conflictForced=classes.filter(cl=>imposedByClass.has(String(cl._id))&&!eligible(cl,imposedByClass.get(String(cl._id))));
+ const noCandidate=classes.filter(cl=>!candidatesByClass.has(String(cl._id))&&!imposedByClass.has(String(cl._id)));
+ const multiCandidates=classes.filter(cl=>(candidatesByClass.get(String(cl._id))||[]).length>1);
+ const totalPotential=rowsByParcours.reduce((s,x)=>s+x.candidates.length,0);
+ $('candidateAnalysis').classList.remove('hidden');
+ $('candidateMetrics').innerHTML=[
+  ['Classes examinées',classes.length],
+  ['Classes avec au moins une possibilité',classes.length-noCandidate.length-conflictForced.length],
+  ['Classes sans possibilité',noCandidate.length],
+  ['Classes avec plusieurs parcours possibles',multiCandidates.length],
+  ['Possibilités classe-parcours',totalPotential],
+  ['Attributions imposées',imposedByClass.size],
+  ['Budget maximal',config?num(config.BudgetMax).toLocaleString('fr-FR')+' €':'—']
+ ].map(x=>'<div class="metric"><b>'+x[1]+'</b><span>'+esc(x[0])+'</span></div>').join('');
+ $('candidateTable').innerHTML='<table><thead><tr><th>Code</th><th>Parcours</th><th>Priorité</th><th>Capacité</th><th>Classes candidates</th><th>Écoles représentées</th><th>Vœux 1 à 6</th><th>Imposées</th></tr></thead><tbody>'+
+  rowsByParcours.map(x=>'<tr><td>'+num(x.p.CodeParcours)+'</td><td>'+esc(x.p.NomParcours)+'</td><td>'+esc(x.p.RangPriorite)+'</td><td>'+num(x.p.NbMax)+'</td><td><b>'+x.candidates.length+'</b></td><td>'+x.schools+'</td><td>'+x.rankCounts.join(' / ')+'</td><td>'+x.imposed+'</td></tr>').join('')+'</tbody></table>';
+ const notes=[];
+ if(conflictForced.length)notes.push('<div class="issue error"><b>'+conflictForced.length+' attribution(s) imposée(s) incompatible(s)</b><div>Une règle IMPOSEE vise une classe incompatible avec le cycle, les niveaux ou une exclusion. Ces cas devront être résolus avant simulation.</div></div>');
+ if(noCandidate.length)notes.push('<div class="issue"><b>'+noCandidate.length+' classe(s) sans parcours candidat</b><div>Ces classes n’ont aucun vœu exploitable parmi les parcours compatibles et les règles actives.</div><div class="rule-help">'+noCandidate.slice(0,20).map(x=>esc(clean(x.RefClasse)+' — '+clean(x.Ecole)+' — '+list(x.Niveau).join('/'))).join(' · ')+(noCandidate.length>20?' · …':'')+'</div></div>');
+ if(multiCandidates.length)notes.push('<div class="issue success"><b>'+multiCandidates.length+' classe(s) ont plusieurs possibilités</b><div>Ce sont les situations dans lesquelles l’optimisation globale devra arbitrer entre les vœux et les capacités disponibles.</div></div>');
+ $('candidateNotes').innerHTML=notes.join('')||'<div class="issue success"><b>Le diagnostic préliminaire ne relève pas de cas bloquant.</b></div>';
+ $('candidateStatus').textContent='Diagnostic terminé. Aucun résultat n’a été enregistré.';
 }
 function analyze(){
  const y=$('year').value;if(!y)return;currentYear=y;
@@ -451,6 +549,7 @@ $('rulesList').addEventListener('click',e=>{
  if(edit)editRule(edit.dataset.ruleEdit);else if(toggle)toggleRule(toggle.dataset.ruleToggle);else if(del)deleteRule(del.dataset.ruleDelete);
 });
 
+$('runCandidateAnalysis').onclick=()=>{try{runCandidateAnalysis()}catch(e){$('candidateStatus').textContent='Erreur : '+(e.message||e);}};
 $('refresh').onclick=()=>loadAll().catch(e=>setStatus('Erreur Grist : '+(e.message||e),true));
 grist.ready({requiredAccess:'full'});loadAll().catch(e=>setStatus('Erreur de lecture des tables : '+(e.message||e)+'. Vérifie les noms exacts des tables et les droits du widget.',true));
 </script>

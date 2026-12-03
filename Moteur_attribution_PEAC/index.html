@@ -337,10 +337,9 @@ function runOneSimulation(model,mode){
    if(mode==='Maximisation')return (a.forced?-1:0)-(b.forced?-1:0)||ra-rb||num(a.p.CodeParcours)-num(b.p.CodeParcours);
    return (a.forced?-1:0)-(b.forced?-1:0)||(coef(rb)-coef(ra))||ra-rb;
   });
-  // Explorer d'abord la branche sans attribution permet de trouver
-  // rapidement une première solution réalisable avant d'explorer les choix.
-  if(!item.forced)dfs(i+1);
-  if(limitHit)return;
+  // Explorer d'abord les attributions : la branche « sans attribution »
+  // est conservée en dernier recours. L'ordre inverse épuisait le plafond
+  // avant même d'essayer les parcours des premières classes.
   for(const opt of choices){
    const pi=pIndex.get(String(opt.p._id)),p=opt.p,cost=num(p.CoutUnitaire);
    if(state.counts[pi]>=num(p.NbMax)||state.cost+cost>budget)continue;
@@ -362,6 +361,7 @@ function runOneSimulation(model,mode){
    state.counts[pi]--;state.cost-=cost;state.assigned--;
    if(limitHit)return;
   }
+  if(!item.forced&&!limitHit)dfs(i+1);
  }
  dfs(0);
  // Vérifier qu'une attribution imposée n'a pas été écartée.

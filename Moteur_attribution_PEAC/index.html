@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Préparation du moteur d’attribution PEAC</title>
+<title>Moteur de simulation d’attribution PEAC</title>
 <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
 <style>
 :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2937;background:#f4f7fb}
@@ -87,6 +87,15 @@ button.danger{background:#a83232}
 <div id="candidateMetrics" class="grid" style="margin-top:12px"></div>
 <div id="candidateTable" class="tablewrap" style="margin-top:14px"></div>
 <div id="candidateNotes"></div>
+</section>
+<section id="simulationResults" class="card hidden">
+<h2>Simulations d’attribution à blanc</h2>
+<p class="sub">Le coût d’un parcours est calculé par classe bénéficiaire : nombre de classes attribuées × CoutUnitaire. Les calculs restent dans le navigateur : aucune ligne n’est ajoutée ou modifiée dans Grist.</p>
+<div class="rule-actions"><button id="runSimulations">Calculer les trois scénarios</button><span id="simulationStatus" class="rule-help"></span></div>
+<div id="simulationTabs" class="rule-actions"></div>
+<div id="simulationSummary" class="grid"></div>
+<div id="simulationGrid" class="tablewrap" style="margin-top:14px"></div>
+<div id="simulationNotes"></div>
 </section>
 <section id="outputValidation" class="card hidden"><h2>Préparation des tables de résultats</h2><p class="sub">Avant de calculer les scénarios, le widget vérifie que les deux tables destinées à recevoir les résultats sont présentes et possèdent les colonnes attendues. Aucun enregistrement n’est effectué à cette étape.</p><div id="outputValidationResults"></div></section>
 <section id="ruleValidation" class="card hidden"><h2>Validation des règles métier</h2><p class="sub">Contrôle des règles actives : références, paramètres obligatoires, compatibilité des niveaux et cohérence des regroupements.</p><div id="ruleValidationResults"></div></section>
@@ -228,6 +237,160 @@ function runCandidateAnalysis(){
  $('candidateNotes').innerHTML=notes.join('')||'<div class="issue success"><b>Le diagnostic préliminaire ne relève pas de cas bloquant.</b></div>';
  $('candidateStatus').textContent='Diagnostic terminé. Aucun résultat n’a été enregistré.';
 }
+
+/* Moteur de simulation à blanc — coûts par classe bénéficiaire. */
+let simulationRuns=[],selectedSimulation=0;
+function buildSimulationModel(){
+ const y=$('year').value;
+ const classes=rows('Table_ecoles').filter(r=>yearOf(r)===y);
+ const wishes=rows('Voeux_initiaux').filter(r=>yearOf(r)===y);
+ const parcours=rows('Table_parcours').filter(r=>yearOf(r)===y&&clean(r.RangPriorite)!=='SUPPRIME'&&num(r.NbMax)>0);
+ const rules=rows('Regles_speciales_attribution').filter(r=>yearOf(r)===y&&(r.Active===true||r.Active===1||clean(r.Active).toLowerCase()==='true'));
+ const config=rows('Configuration_attribution').find(r=>yearOf(r)===y);
+ const wishMap=new Map(wishes.map(w=>[String(w.RefClasse),w]));
+ const pById=new Map(parcours.map(p=>[String(p._id),p]));
+ const pByCode=new Map(parcours.map(p=>[num(p.CodeParcours),p]));
+ const getP=r=>r.Parcours?pById.get(String(r.Parcours)):pByCode.get(num(r.CodeParcours));
+ const imposed=new Map();
+ rules.filter(r=>clean(r.TypeRegle)==='IMPOSEE').forEach(r=>{const p=getP(r);if(p)imposed.set(String(r.RefClasse),p)});
+ const excluded=(cl,p)=>rules.some(r=>{
+  if(clean(r.TypeRegle)!=='EXCLUSION'||num(getP(r)?.CodeParcours||r.CodeParcours)!==num(p.CodeParcours))return false;
+  if(r.RefClasse&&String(r.RefClasse)===String(cl._id))return true;
+  if(r.Ecole&&norm(schoolNameFromRef(r.Ecole))===norm(cl.Ecole))return true;
+  const ls=list(r.NiveauxAutorises).map(x=>x.toUpperCase());
+  return !r.RefClasse&&!r.Ecole&&ls.length>0&&levels(cl).some(x=>ls.includes(x));
+ });
+ const candidates=classes.map(cl=>{
+  const id=String(cl._id),w=wishMap.get(id),forced=imposed.get(id),opts=[];
+  parcours.forEach(p=>{
+   if(forced&&num(forced.CodeParcours)!==num(p.CodeParcours))return;
+   if(cycle(cl)!==cycle(p))return;
+   const pl=levels(p),cll=levels(cl);if(pl.length&&!cll.some(x=>pl.includes(x)))return;
+   const reservations=rules.filter(r=>clean(r.TypeRegle)==='RESERVATION'&&num(getP(r)?.CodeParcours||r.CodeParcours)===num(p.CodeParcours));
+   if(reservations.length){const allowed=reservations.flatMap(r=>list(r.NiveauxAutorises).map(x=>x.toUpperCase()));if(!cll.some(x=>allowed.includes(x)))return}
+   if(excluded(cl,p))return;
+   let rank=null;if(w)for(let n=1;n<=6;n++)if(parseCode(w['Voeu'+n])===num(p.CodeParcours)){rank=n;break}
+   if(!forced&&!rank)return;
+   opts.push({p,rank,forced:!!forced});
+  });
+  return {cl,opts,forced:!!forced};
+ });
+ const groups=new Map();
+ rules.filter(r=>clean(r.TypeRegle)==='REGROUPEMENT').forEach(r=>{
+  const p=getP(r);if(!p)return;
+  groups.set(String(p._id),clean(r.RepartitionsAutorisees).split(';').map(x=>x.trim()).filter(Boolean).map(x=>x.split('+').map(Number)));
+ });
+ const distinctTeachersBySchool=new Map();
+ wishes.forEach(w=>{
+  const cl=classes.find(c=>String(c._id)===String(w.RefClasse));if(!cl)return;
+  const key=norm(cl.Ecole),teacher=clean(w.Mail).toLowerCase()||[w.PrenomEnseignant,w.NomEnseignant,cl.Ecole,cl.Cycle].map(norm).join('|');
+  if(!distinctTeachersBySchool.has(key))distinctTeachersBySchool.set(key,new Set());
+  distinctTeachersBySchool.get(key).add(teacher);
+ });
+ const schoolStats=new Map();
+ classes.forEach(cl=>{const k=norm(cl.Ecole);if(!schoolStats.has(k))schoolStats.set(k,{name:clean(cl.Ecole),pupils:0,teachers:distinctTeachersBySchool.get(k)?.size||0,assigned:0,assignedPupils:0});schoolStats.get(k).pupils+=num(cl.EffectifsClasse)});
+ schoolStats.forEach(s=>s.index=s.teachers?s.pupils/s.teachers:0);
+ return {y,classes,parcours,candidates,groups,config,schoolStats,imposed};
+}
+function runOneSimulation(model,mode){
+ const {classes,parcours,candidates,groups,config,schoolStats}=model;
+ const budget=num(config?.BudgetMax),coef=n=>num(config?.['CoefVoeu'+n]);
+ const pIndex=new Map(parcours.map((p,i)=>[String(p._id),i]));
+ const state={chosen:new Map(),counts:Array(parcours.length).fill(0),schoolCounts:parcours.map(()=>new Map()),cost:0,assigned:0,preference:0,equity:0};
+ const ordered=[...candidates].sort((a,b)=>(a.opts.length-(b.opts.length))||((b.forced?1:0)-(a.forced?1:0)));
+ let best=null,nodes=0,limitHit=false;
+ const maxNodes=500000;
+ const profilePossible=(pi)=>{
+  const allowed=groups.get(String(parcours[pi]._id));if(!allowed)return true;
+  const counts=[...state.schoolCounts[pi].values()].sort((a,b)=>b-a);
+  return allowed.some(profile=>counts.every((v,i)=>v<=(profile[i]||0))&&counts.length<=profile.length);
+ };
+ const profileComplete=()=>{
+  for(let pi=0;pi<parcours.length;pi++){
+   const allowed=groups.get(String(parcours[pi]._id));if(!allowed||state.counts[pi]===0)continue;
+   const got=[...state.schoolCounts[pi].values()].sort((a,b)=>b-a);
+   if(!allowed.some(a=>a.length===got.length&&a.every((v,i)=>v===got[i])))return false;
+  }
+  return true;
+ };
+ const better=(a,b)=>{
+  if(!b)return true;
+  if(a.assigned!==b.assigned)return a.assigned>b.assigned;
+  if(mode!=='Maximisation'&&a.preference!==b.preference)return a.preference>b.preference;
+  if(mode==='Equilibre'&&a.equity!==b.equity)return a.equity>b.equity;
+  return a.cost<b.cost;
+ };
+ function dfs(i){
+  if(++nodes>maxNodes){limitHit=true;return}
+  if(best&&state.assigned+(ordered.length-i)<best.assigned)return;
+  if(i===ordered.length){
+   if(!profileComplete())return;
+   const result={chosen:new Map(state.chosen),assigned:state.assigned,cost:state.cost,preference:state.preference,equity:state.equity};
+   if(better(result,best))best=result;
+   return;
+  }
+  const item=ordered[i],cl=item.cl,school=norm(cl.Ecole),opts=item.opts;
+  const choices=[...opts].sort((a,b)=>{
+   const ra=a.rank||0,rb=b.rank||0;
+   if(mode==='Maximisation')return (a.forced?-1:0)-(b.forced?-1:0)||ra-rb||num(a.p.CodeParcours)-num(b.p.CodeParcours);
+   return (a.forced?-1:0)-(b.forced?-1:0)||(coef(rb)-coef(ra))||ra-rb;
+  });
+  for(const opt of choices){
+   const pi=pIndex.get(String(opt.p._id)),p=opt.p,cost=num(p.CoutUnitaire);
+   if(state.counts[pi]>=num(p.NbMax)||state.cost+cost>budget)continue;
+   state.counts[pi]++;state.cost+=cost;state.assigned++;
+   state.schoolCounts[pi].set(school,(state.schoolCounts[pi].get(school)||0)+1);
+   if(profilePossible(pi)){
+    state.chosen.set(String(cl._id),{cl,p,rank:opt.rank,forced:opt.forced});
+    if(opt.rank)state.preference+=coef(opt.rank);
+    const st=schoolStats.get(school);if(st&&mode==='Equilibre')state.equity+=st.index/(1+st.assigned);
+    if(st)st.assigned++;
+    dfs(i+1);
+    if(st)st.assigned--;
+    if(opt.rank)state.preference-=coef(opt.rank);
+    state.chosen.delete(String(cl._id));
+   }
+   const next=state.schoolCounts[pi].get(school)-1;if(next)state.schoolCounts[pi].set(school,next);else state.schoolCounts[pi].delete(school);
+   state.counts[pi]--;state.cost-=cost;state.assigned--;
+   if(limitHit)return;
+  }
+  if(!item.forced)dfs(i+1);
+ }
+ dfs(0);
+ // Vérifier qu'une attribution imposée n'a pas été écartée.
+ if(best){
+  const forcedMissing=classes.filter(c=>model.imposed.has(String(c._id))&&!best.chosen.has(String(c._id)));
+  if(forcedMissing.length)return {error:'Attribution(s) imposée(s) non réalisable(s) : '+forcedMissing.map(c=>clean(c.RefClasse)).join(', '),nodes,limitHit};
+ }
+ return best?{...best,nodes,limitHit,proven:!limitHit}:{error:'Aucune combinaison ne respecte simultanément les règles de regroupement, les capacités et le budget.',nodes,limitHit};
+}
+function executeSimulations(){
+ try{
+  $('runSimulations').disabled=true;$('simulationStatus').textContent='Préparation des données…';
+  const model=buildSimulationModel();
+  const badImposed=[...model.imposed.entries()].filter(([id,p])=>!model.candidates.find(x=>String(x.cl._id)===id)?.opts.some(o=>o.forced));
+  if(badImposed.length)throw new Error('Attribution imposée incompatible pour '+badImposed.length+' classe(s). Corrige les règles avant de simuler.');
+  simulationRuns=['Maximisation','Preferences','Equilibre'].map(mode=>({mode,result:runOneSimulation(model,mode)}));
+  selectedSimulation=0;renderSimulationResults();
+  $('simulationStatus').textContent='Calcul terminé. Résultats provisoires, sans écriture dans Grist.';
+ }catch(e){$('simulationStatus').textContent='Simulation impossible : '+(e.message||e)}
+ finally{$('runSimulations').disabled=false}
+}
+function renderSimulationResults(){
+ const item=simulationRuns[selectedSimulation];if(!item)return;
+ document.querySelectorAll('[data-sim]').forEach(b=>b.classList.toggle('secondary',Number(b.dataset.sim)!==selectedSimulation));
+ const r=item.result;
+ if(r.error){$('simulationSummary').innerHTML='';$('simulationGrid').innerHTML='';$('simulationNotes').innerHTML='<div class="issue error">'+esc(r.error)+'</div>';return}
+ const counts=[1,2,3,4,5,6].map(n=>[...r.chosen.values()].filter(x=>x.rank===n).length);
+ $('simulationSummary').innerHTML=[['Classes attribuées',r.assigned],['Budget consommé',r.cost.toLocaleString('fr-FR')+' €'],['Budget restant',(num(rows('Configuration_attribution').find(x=>yearOf(x)===$('year').value)?.BudgetMax)-r.cost).toLocaleString('fr-FR')+' €'],['Vœux 1 à 6',counts.join(' / ')],['Nœuds explorés',r.nodes.toLocaleString('fr-FR')]].map(x=>'<div class="metric"><b>'+x[1]+'</b><span>'+esc(x[0])+'</span></div>').join('');
+ const schools=[...new Set(rows('Table_ecoles').filter(c=>yearOf(c)===$('year').value).map(c=>clean(c.Ecole)))].sort((a,b)=>a.localeCompare(b,'fr'));
+ const chosen=[...r.chosen.values()];
+ $('simulationGrid').innerHTML='<table><thead><tr><th>École</th><th>Classe</th><th>Enseignant</th><th>Parcours attribué</th><th>Code</th><th>Vœu</th><th>Coût</th></tr></thead><tbody>'+schools.map(s=>rows('Table_ecoles').filter(c=>yearOf(c)===$('year').value&&clean(c.Ecole)===s).map(c=>{
+  const a=r.chosen.get(String(c._id));return '<tr><td>'+esc(s)+'</td><td>'+esc(clean(c.RefClasse)+' — '+list(c.Niveau).join('/'))+'</td><td>'+esc(clean(c.PrenomEnseignant)+' '+clean(c.NomEnseignant))+'</td><td>'+(a?esc(clean(a.p.NomParcours)):'<span class="muted">Non attribuée</span>')+'</td><td>'+(a?num(a.p.CodeParcours):'—')+'</td><td>'+(a?(a.forced?'Imposée':'Vœu '+a.rank):'—')+'</td><td>'+(a?num(a.p.CoutUnitaire).toLocaleString('fr-FR')+' €':'—')+'</td></tr>';
+ }).join('')).join('')+'</tbody></table>';
+ $('simulationNotes').innerHTML='<div class="issue '+(r.proven?'success':'')+'"><b>'+(r.proven?'Optimum démontré':'Meilleure solution trouvée dans la limite de calcul')+'</b><div>'+(r.proven?'Toutes les combinaisons admissibles ont été explorées.':'Le plafond de recherche a été atteint : ce résultat n’est pas garanti optimal.')+' — Les profils de regroupement sont appliqués strictement : seule une répartition complète correspondant à un profil autorisé est admise.</div></div>';
+}
+
 function analyze(){
  const y=$('year').value;if(!y)return;currentYear=y;
  const classes=rows('Table_ecoles').filter(r=>yearOf(r)===y);
@@ -549,6 +712,9 @@ $('rulesList').addEventListener('click',e=>{
  if(edit)editRule(edit.dataset.ruleEdit);else if(toggle)toggleRule(toggle.dataset.ruleToggle);else if(del)deleteRule(del.dataset.ruleDelete);
 });
 
+$('runSimulations').onclick=executeSimulations;
+$('simulationTabs').addEventListener('click',e=>{const b=e.target.closest('[data-sim]');if(!b)return;selectedSimulation=Number(b.dataset.sim);renderSimulationResults()});
+$('simulationTabs').innerHTML=['Maximisation','Preferences','Equilibre'].map((m,i)=>'<button class="secondary" data-sim="'+i+'">'+m+'</button>').join('');
 $('runCandidateAnalysis').onclick=()=>{try{runCandidateAnalysis()}catch(e){$('candidateStatus').textContent='Erreur : '+(e.message||e);}};
 $('refresh').onclick=()=>loadAll().catch(e=>setStatus('Erreur Grist : '+(e.message||e),true));
 grist.ready({requiredAccess:'full'});loadAll().catch(e=>setStatus('Erreur de lecture des tables : '+(e.message||e)+'. Vérifie les noms exacts des tables et les droits du widget.',true));

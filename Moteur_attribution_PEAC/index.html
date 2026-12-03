@@ -337,13 +337,17 @@ function runOneSimulation(model,mode){
    if(mode==='Maximisation')return (a.forced?-1:0)-(b.forced?-1:0)||ra-rb||num(a.p.CodeParcours)-num(b.p.CodeParcours);
    return (a.forced?-1:0)-(b.forced?-1:0)||(coef(rb)-coef(ra))||ra-rb;
   });
+  // Explorer d'abord la branche sans attribution permet de trouver rapidement
+  // une solution de référence, même lorsque l'espace de recherche est très vaste.
+  if(!item.forced)dfs(i+1);
+  if(limitHit)return;
   for(const opt of choices){
    const pi=pIndex.get(String(opt.p._id)),p=opt.p,cost=num(p.CoutUnitaire);
    if(state.counts[pi]>=num(p.NbMax)||state.cost+cost>budget)continue;
    state.counts[pi]++;state.cost+=cost;state.assigned++;
    state.schoolCounts[pi].set(school,(state.schoolCounts[pi].get(school)||0)+1);
    if(profilePossible(pi)){
-    state.chosen.set(String(cl._id),{cl,p,rank:opt.rank,forced:opt.forced});
+    state.chosen.set(String(cl._id),{cl,p,rank:opt.rank,forced:!!opt.forced});
     if(opt.rank)state.preference+=coef(opt.rank);
     const pr=clean(p.RangPriorite)==='Rang 1'?0:clean(p.RangPriorite)==='Rang 2'?1:2;state.priority[pr]++;
     const st=schoolStats.get(school);if(st&&mode==='Equilibre')state.equity+=st.index/(1+st.assigned);
@@ -358,7 +362,6 @@ function runOneSimulation(model,mode){
    state.counts[pi]--;state.cost-=cost;state.assigned--;
    if(limitHit)return;
   }
-  if(!item.forced)dfs(i+1);
  }
  dfs(0);
  // Vérifier qu'une attribution imposée n'a pas été écartée.
@@ -366,7 +369,7 @@ function runOneSimulation(model,mode){
   const forcedMissing=classes.filter(c=>model.imposed.has(String(c._id))&&!best.chosen.has(String(c._id)));
   if(forcedMissing.length)return {error:'Attribution(s) imposée(s) non réalisable(s) : '+forcedMissing.map(c=>clean(c.RefClasse)).join(', '),nodes,limitHit};
  }
- return best?{...best,nodes,limitHit,proven:!limitHit}:{error:'Aucune combinaison ne respecte simultanément les règles de regroupement, les capacités et le budget.',nodes,limitHit};
+ return best?{...best,nodes,limitHit,proven:!limitHit}:{error:limitHit?'Limite de calcul atteinte avant de trouver une solution. Cela ne démontre pas que les règles sont incompatibles.':'Aucune combinaison ne respecte simultanément les règles de regroupement, les capacités et le budget. Incompatibilité démontrée après exploration complète.',nodes,limitHit};
 }
 function executeSimulations(){
  try{

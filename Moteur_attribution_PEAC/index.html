@@ -297,7 +297,7 @@ function runOneSimulation(model,mode){
  const {classes,parcours,candidates,groups,config,schoolStats}=model;
  const budget=num(config?.BudgetMax),coef=n=>num(config?.['CoefVoeu'+n]);
  const pIndex=new Map(parcours.map((p,i)=>[String(p._id),i]));
- const state={chosen:new Map(),counts:Array(parcours.length).fill(0),schoolCounts:parcours.map(()=>new Map()),cost:0,assigned:0,preference:0,equity:0};
+ const state={chosen:new Map(),counts:Array(parcours.length).fill(0),schoolCounts:parcours.map(()=>new Map()),cost:0,assigned:0,preference:0,equity:0,priority:[0,0,0]};
  const ordered=[...candidates].sort((a,b)=>(a.opts.length-(b.opts.length))||((b.forced?1:0)-(a.forced?1:0)));
  let best=null,nodes=0,limitHit=false;
  const maxNodes=500000;
@@ -317,6 +317,7 @@ function runOneSimulation(model,mode){
  const better=(a,b)=>{
   if(!b)return true;
   if(a.assigned!==b.assigned)return a.assigned>b.assigned;
+  for(let k=0;k<3;k++)if(a.priority[k]!==b.priority[k])return a.priority[k]>b.priority[k];
   if(mode!=='Maximisation'&&a.preference!==b.preference)return a.preference>b.preference;
   if(mode==='Equilibre'&&a.equity!==b.equity)return a.equity>b.equity;
   return a.cost<b.cost;
@@ -326,7 +327,7 @@ function runOneSimulation(model,mode){
   if(best&&state.assigned+(ordered.length-i)<best.assigned)return;
   if(i===ordered.length){
    if(!profileComplete())return;
-   const result={chosen:new Map(state.chosen),assigned:state.assigned,cost:state.cost,preference:state.preference,equity:state.equity};
+   const result={chosen:new Map(state.chosen),assigned:state.assigned,cost:state.cost,preference:state.preference,equity:state.equity,priority:[...state.priority]};
    if(better(result,best))best=result;
    return;
   }
@@ -344,11 +345,13 @@ function runOneSimulation(model,mode){
    if(profilePossible(pi)){
     state.chosen.set(String(cl._id),{cl,p,rank:opt.rank,forced:opt.forced});
     if(opt.rank)state.preference+=coef(opt.rank);
+    const pr=clean(p.RangPriorite)==='Rang 1'?0:clean(p.RangPriorite)==='Rang 2'?1:2;state.priority[pr]++;
     const st=schoolStats.get(school);if(st&&mode==='Equilibre')state.equity+=st.index/(1+st.assigned);
     if(st)st.assigned++;
     dfs(i+1);
     if(st)st.assigned--;
     if(opt.rank)state.preference-=coef(opt.rank);
+    state.priority[pr]--;
     state.chosen.delete(String(cl._id));
    }
    const next=state.schoolCounts[pi].get(school)-1;if(next)state.schoolCounts[pi].set(school,next);else state.schoolCounts[pi].delete(school);

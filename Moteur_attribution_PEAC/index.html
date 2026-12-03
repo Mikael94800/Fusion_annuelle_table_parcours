@@ -219,6 +219,7 @@ function runCandidateAnalysis(){
  const multiCandidates=classes.filter(cl=>(candidatesByClass.get(String(cl._id))||[]).length>1);
  const totalPotential=rowsByParcours.reduce((s,x)=>s+x.candidates.length,0);
  $('candidateAnalysis').classList.remove('hidden');
+ $('simulationResults').classList.remove('hidden');
  $('candidateMetrics').innerHTML=[
   ['Classes examinées',classes.length],
   ['Classes avec au moins une possibilité',classes.length-noCandidate.length-conflictForced.length],
